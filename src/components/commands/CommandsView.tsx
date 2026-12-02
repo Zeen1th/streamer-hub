@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Check, ChevronRight, Coins, CornerDownRight, Heart, MessageSquare, Redo2, Undo2, Copy, Layers, Minus, Pencil, Play, Plus, RotateCcw, Search, Sparkles, Tally5, Timer, Trash2, TriangleAlert, Tv, Users, X, Zap, type LucideIcon } from 'lucide-react';
+import { Check, ChevronDown, ChevronRight, ChevronUp, Coins, CornerDownRight, Folder, FolderInput, FolderOpen, FolderOutput, FolderPlus, Heart, MessageSquare, Redo2, Undo2, Copy, Layers, Minus, Pencil, Play, Plus, RotateCcw, Search, Sparkles, Tally5, Timer, Trash2, TriangleAlert, Tv, Users, X, Zap, type LucideIcon } from 'lucide-react';
+import { allFolders, cleanFolderName, groupRowsByFolder, nextFolderName } from '../../lib/commandFolders';
+import { setCommandsFolder, useCommandFolderStore } from '../../store/commandFolderStore';
 import type { CommandSequence, CounterAction, PermissionLevel, SequenceStep } from '../../rpc/contracts';
 import { SUB_ACTIONS } from '../../lib/subActionCatalog';
 import { triggerChatCommands } from '../../lib/triggerCommands';
@@ -260,6 +262,16 @@ export function CommandsView() {
   }, [rows, selected, setSelected]);
 
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
+  /** A folder just made with New folder: its name field opens straight away. */
+  const [freshFolder, setFreshFolder] = useState<string | null>(null);
+  const folderStore = useCommandFolderStore();
+  const newFolder = () => {
+    const name = nextFolderName(allFolders(folderStore.current().folders, rows), t(lang, 'folders.defaultName'));
+    folderStore.create(name);
+    if (group !== 'all') useToolStore.getState().setGroup('all');
+    setQuery('');
+    setFreshFolder(name);
+  };
 
   const createCommand = () => {
     setIsAddModalOpen(true);
@@ -486,11 +498,14 @@ export function CommandsView() {
             />
           ) : (
             <div className="flex min-h-0 flex-1 flex-col">
-              <CommandTypeTabs rows={rows} lang={lang} />
+              <CommandTypeTabs rows={rows} lang={lang} onNewFolder={rows.length > 0 ? newFolder : undefined} />
               {group === 'ai' && <AiGlobalCooldownBar lang={lang} />}
               <CommandTable
                 rows={visibleRows}
                 allRows={rows}
+                filtered={group !== 'all' || query.trim().length > 0}
+                freshFolder={freshFolder}
+                onFreshFolderHandled={() => setFreshFolder(null)}
                 onNewCommand={() => setIsAddModalOpen(true)}
                 onConfigureActions={(counterId) => {
                   closeAllStudios();
@@ -635,6 +650,9 @@ function CommandTable({
   onConfigureAiReply,
   onConfigureSequence,
   onNewCommand,
+  filtered,
+  freshFolder,
+  onFreshFolderHandled,
 }: {
   rows: CommandRow[];
   allRows: CommandRow[];
@@ -643,44 +661,125 @@ function CommandTable({
   onConfigureAiReply?: (ruleId: string) => void;
   onConfigureSequence?: (sequenceId: string) => void;
   onNewCommand?: () => void;
+  /** A type tab or a search is on: folders with nothing to show are hidden. */
+  filtered: boolean;
+  freshFolder: string | null;
+  onFreshFolderHandled: () => void;
 }) {
   const selected = useToolStore((s) => s.selected);
   const setSelected = useToolStore((s) => s.setSelected);
   const setMenu = useToolStore((s) => s.setMenu);
   const language = useSettingsStore((s) => s.language);
   const lang = language === 'ar' ? 'ar' : 'en';
+  const folderState = useCommandFolderStore((s) => s.current());
+  const [dragging, setDragging] = useState<string[] | null>(null);
+  const [dropTarget, setDropTarget] = useState<string | null>(null);
+  const folders = useMemo(() => allFolders(folderState.folders, allRows), [folderState.folders, allRows]);
+  const { sections, loose } = useMemo(() => groupRowsByFolder(folders, rows, filtered), [folders, rows, filtered]);
   const select = (row: CommandRow, modified: boolean) => setSelected(selectionAfterClick(selected, row.id, modified));
   if (allRows.length === 0) return <EmptyCommands onNewCommand={onNewCommand} />;
+
+  const draggedRows = (ids: string[]) => allRows.filter((r) => ids.includes(r.id));
+  const dropInto = (folder: string | undefined) => {
+    if (dragging) {
+      // A folder that only existed through its commands becomes a saved one, so it keeps its place
+      if (folder) useCommandFolderStore.getState().remember([folder]);
+      setCommandsFolder(draggedRows(dragging), folder);
+    }
+    setDragging(null);
+    setDropTarget(null);
+  };
+  const draggingFromFolder = !!dragging && draggedRows(dragging).some((r) => r.folder);
+
+  const card = (row: CommandRow) => {
+    const active = selected.includes(row.id);
+    return (
+      <CommandCard
+        key={row.id}
+        row={row}
+        active={active}
+        onDragStart={(event) => {
+          // Dragging a selected card takes the whole selection along
+          const ids = active && selected.length > 1 ? [...selected] : [row.id];
+          event.dataTransfer.effectAllowed = 'move';
+          event.dataTransfer.setData('text/plain', ids.join(','));
+          setDragging(ids);
+        }}
+        onDragEnd={() => {
+          setDragging(null);
+          setDropTarget(null);
+        }}
+        onClick={(event) => {
+          select(row, event.ctrlKey || event.metaKey || event.shiftKey);
+        }}
+        onEdit={() => {
+          if (row.sourceKind === 'counter') onConfigureActions?.(row.sourceId);
+          else if (row.group === 'ai') onConfigureAiReply?.(row.sourceId);
+          else if (row.sourceKind === 'sequence') onConfigureSequence?.(row.sourceId);
+          else onConfigureReply?.(row.sourceId);
+        }}
+        onContextMenu={(event) => {
+          event.preventDefault();
+          if (!active) setSelected([row.id]);
+          setMenu({ ...clampMenuPosition(event.clientX, event.clientY, window.innerWidth, window.innerHeight), rowId: row.id });
+        }}
+      />
+    );
+  };
+
   return (
     <div className="app-scroll min-h-0 flex-1 bg-[#23282e] px-5 pb-6 pt-3" tabIndex={0}>
+      {sections.length > 0 && (
+        <div className="mb-2 flex flex-col gap-1.5">
+          {sections.map((section, index) => (
+            <FolderSection
+              key={section.name}
+              name={section.name}
+              count={section.rows.length}
+              collapsed={folderState.collapsed.some((c) => c.toLocaleLowerCase() === section.name.toLocaleLowerCase())}
+              isFirst={index === 0}
+              isLast={index === sections.length - 1}
+              canReorder={!filtered}
+              startRenaming={freshFolder === section.name}
+              onRenameStarted={onFreshFolderHandled}
+              allRows={allRows}
+              dropActive={dropTarget === section.name}
+              dragging={!!dragging}
+              onDragOver={() => setDropTarget(section.name)}
+              onDragLeave={() => setDropTarget((current) => (current === section.name ? null : current))}
+              onDrop={() => dropInto(section.name)}
+              lang={lang}
+            >
+              {section.rows.map(card)}
+            </FolderSection>
+          ))}
+        </div>
+      )}
+      {draggingFromFolder && (
+        <div
+          onDragOver={(event) => {
+            event.preventDefault();
+            setDropTarget('');
+          }}
+          onDragLeave={() => setDropTarget((current) => (current === '' ? null : current))}
+          onDrop={(event) => {
+            event.preventDefault();
+            dropInto(undefined);
+          }}
+          className={`mb-2 flex h-11 items-center justify-center gap-2 rounded-[6px] border border-dashed text-[12.5px] transition-colors ${
+            dropTarget === '' ? 'border-accent bg-accent/10 text-ink' : 'border-white/[0.16] text-muted'
+          }`}
+        >
+          <FolderOutput size={14} aria-hidden />
+          {t(lang, 'folders.dropOut')}
+        </div>
+      )}
       <ul className="flex flex-col gap-1" aria-label={t(lang, 'workspace.commands')}>
-        {rows.map((row) => {
-          const active = selected.includes(row.id);
-          return (
-            <CommandCard
-              key={row.id}
-              row={row}
-              active={active}
-              onClick={(event) => {
-                select(row, event.ctrlKey || event.metaKey || event.shiftKey);
-              }}
-              onEdit={() => {
-                if (row.sourceKind === 'counter') onConfigureActions?.(row.sourceId);
-                else if (row.group === 'ai') onConfigureAiReply?.(row.sourceId);
-                else if (row.sourceKind === 'sequence') onConfigureSequence?.(row.sourceId);
-                else onConfigureReply?.(row.sourceId);
-              }}
-              onContextMenu={(event) => {
-                event.preventDefault();
-                if (!active) setSelected([row.id]);
-                setMenu({ ...clampMenuPosition(event.clientX, event.clientY, window.innerWidth, window.innerHeight), rowId: row.id });
-              }}
-            />
-          );
-        })}
+        {loose.map(card)}
       </ul>
       <CommandContextMenu
         rows={allRows}
+        folders={folders}
         onConfigureActions={onConfigureActions}
         onConfigureReply={onConfigureReply}
         onConfigureAiReply={onConfigureAiReply}
@@ -697,6 +796,21 @@ function triggerLine(row: CommandRow): string {
   return row.command;
 }
 
+/** Splits "!c, !كليب" into its commands so each keeps "!" in front, even an Arabic one. */
+function splitTriggers(line: string): { text: string; sep: string }[] {
+  const parts: { text: string; sep: string }[] = [];
+  const re = /(,\s*|\s{2,})/g;
+  let last = 0;
+  let sep = '';
+  for (let match = re.exec(line); match; match = re.exec(line)) {
+    parts.push({ text: line.slice(last, match.index), sep });
+    sep = match[0];
+    last = match.index + match[0].length;
+  }
+  parts.push({ text: line.slice(last), sep });
+  return parts.filter((part) => part.text.length > 0);
+}
+
 /** One command as a card: what it is, what starts it, who can use it, and an on/off switch. */
 function CommandCard({
   row,
@@ -704,12 +818,16 @@ function CommandCard({
   onClick,
   onEdit,
   onContextMenu,
+  onDragStart,
+  onDragEnd,
 }: {
   row: CommandRow;
   active: boolean;
   onClick: (event: React.MouseEvent) => void;
   onEdit: () => void;
   onContextMenu: (event: React.MouseEvent) => void;
+  onDragStart?: (event: React.DragEvent) => void;
+  onDragEnd?: () => void;
 }) {
   const language = useSettingsStore((s) => s.language);
   const lang = language === 'ar' ? 'ar' : 'en';
@@ -734,30 +852,42 @@ function CommandCard({
     <li
       tabIndex={0}
       aria-selected={active}
+      draggable={!!onDragStart}
+      onDragStart={onDragStart}
+      onDragEnd={onDragEnd}
       onClick={onClick}
       onDoubleClick={onEdit}
       onContextMenu={onContextMenu}
       onKeyDown={(event) => {
         if (event.key === 'Enter') onEdit();
       }}
-      className={`command-card group flex cursor-pointer flex-col rounded-[6px] border px-4 py-2.5 transition-colors ${
+      className={`command-card group @container flex cursor-pointer flex-col rounded-[6px] border px-4 py-2.5 transition-colors ${
         active ? 'border-accent/45 bg-accent/10' : 'border-white/[0.07] bg-[#2a3036] hover:bg-[#2f363d]'
       } ${row.enabled ? '' : 'opacity-60'}`}
     >
       <div className="flex min-h-[40px] items-center gap-4">
-        <div className="flex w-[34%] min-w-0 flex-col">
-          <span dir="auto" className="truncate font-sans text-[14px] font-semibold text-ink">
-            {row.name || t(lang, 'workspace.untitled')}
+        <div className="flex min-w-[120px] flex-1 flex-col">
+          {/* The card runs left to right; names and triggers line up on its start edge whatever their language,
+              while bdi keeps Arabic letters (and a leading "!") in the right order */}
+          <span className="truncate text-start font-sans text-[14px] font-semibold text-ink">
+            <bdi dir="auto">{row.name || t(lang, 'workspace.untitled')}</bdi>
           </span>
           {trigger && (
             <span dir="ltr" className="truncate text-start font-mono text-[12px] text-accent-text">
-              {trigger}
+              {splitTriggers(trigger).map((part, index) => (
+                <span key={index}>
+                  {index > 0 && part.sep}
+                  <bdi dir="ltr">{part.text}</bdi>
+                </span>
+              ))}
             </span>
           )}
         </div>
 
-        <div className="flex min-w-0 flex-1 items-center gap-2 text-[12.5px] text-muted">
-          <span className="truncate">{kind}</span>
+        <div className="flex w-[150px] min-w-[60px] shrink items-center gap-2 text-[12.5px] text-muted">
+          <span className="truncate text-start">
+            <bdi dir="auto">{kind}</bdi>
+          </span>
           {isSequence && (row.triggerKinds?.length ?? 0) === 0 && (
             row.isCalled ? (
               <span title={t(lang, 'workspace.calledByOthers')} className="inline-flex text-cyan-300">
@@ -780,7 +910,7 @@ function CommandCard({
             })}
         </div>
 
-        <span className="hidden w-[96px] shrink-0 truncate text-[12.5px] text-muted min-[1100px]:block">{t(lang, `ranks.${row.permission}`)}</span>
+        <span className="hidden w-[96px] shrink-0 truncate text-[12.5px] text-muted @min-[620px]:block">{t(lang, `ranks.${row.permission}`)}</span>
         <span className="w-[44px] shrink-0 text-end font-mono text-[11.5px] text-muted">
           {row.cooldownSeconds > 0 ? `${row.cooldownSeconds}s` : t(lang, 'workspace.off')}
         </span>
@@ -833,7 +963,7 @@ const TYPE_TABS: { id: CommandGroup; labelKey: string }[] = [
 ];
 
 /** The command types, as tabs at the top of the list (they used to be nested in the sidebar). */
-function CommandTypeTabs({ rows, lang }: { rows: CommandRow[]; lang: 'en' | 'ar' }) {
+function CommandTypeTabs({ rows, lang, onNewFolder }: { rows: CommandRow[]; lang: 'en' | 'ar'; onNewFolder?: () => void }) {
   const group = useToolStore((s) => s.group);
   const setGroup = useToolStore((s) => s.setGroup);
   const countFor = (id: CommandGroup) =>
@@ -864,6 +994,17 @@ function CommandTypeTabs({ rows, lang }: { rows: CommandRow[]; lang: 'en' | 'ar'
           </button>
         );
       })}
+      {onNewFolder && (
+        <button
+          type="button"
+          onClick={onNewFolder}
+          title={t(lang, 'folders.new')}
+          aria-label={t(lang, 'folders.new')}
+          className="ms-auto grid size-[30px] shrink-0 place-items-center rounded-[4px] text-[#c3cad3] transition-colors hover:bg-white/[0.06] hover:text-[#f0f3f7]"
+        >
+          <FolderPlus size={16} aria-hidden />
+        </button>
+      )}
     </div>
   );
 }
@@ -885,12 +1026,14 @@ function EmptyCommands({ onNewCommand }: { onNewCommand?: () => void }) {
 
 function CommandContextMenu({
   rows,
+  folders,
   onConfigureActions,
   onConfigureReply,
   onConfigureAiReply,
   onConfigureSequence,
 }: {
   rows: CommandRow[];
+  folders: string[];
   onConfigureActions?: (counterId: string) => void;
   onConfigureReply?: (ruleId: string) => void;
   onConfigureAiReply?: (ruleId: string) => void;
@@ -903,6 +1046,7 @@ function CommandContextMenu({
   const lang = language === 'ar' ? 'ar' : 'en';
   const ref = useRef<HTMLDivElement>(null);
   const row = rows.find((item) => item.id === menu?.rowId);
+  const selectedIds = useToolStore((s) => s.selected);
   useEffect(() => {
     if (!menu) return;
     const close = (event: MouseEvent) => { if (!ref.current?.contains(event.target as Node)) setMenu(null); };
@@ -1037,6 +1181,45 @@ function CommandContextMenu({
         >
           {row.enabled ? t(lang, 'workspace.disable') : t(lang, 'workspace.enable')}
         </button>
+      </>
+    )}
+    {(folders.length > 0 || row.folder) && (
+      <>
+        <div className="my-1 border-t border-hair" />
+        {/* Keyboard and mouse alternative to dragging; acts on the whole selection when the row is part of it */}
+        <div className="app-scroll max-h-[148px]">
+          {folders
+            .filter((f) => f.toLocaleLowerCase() !== (row.folder ?? '').toLocaleLowerCase())
+            .map((folder) => (
+              <button
+                key={folder}
+                role="menuitem"
+                className={item}
+                onClick={() => {
+                  const targets = selectedIds.includes(row.id) ? rows.filter((r) => selectedIds.includes(r.id)) : [row];
+                  setCommandsFolder(targets, folder);
+                  setMenu(null);
+                }}
+              >
+                <span className="truncate"><bdi dir="auto">{t(lang, 'folders.moveTo', { name: folder })}</bdi></span>
+                <FolderInput size={11} className="shrink-0 text-muted" />
+              </button>
+            ))}
+        </div>
+        {row.folder && (
+          <button
+            role="menuitem"
+            className={item}
+            onClick={() => {
+              const targets = selectedIds.includes(row.id) ? rows.filter((r) => selectedIds.includes(r.id)) : [row];
+              setCommandsFolder(targets, undefined);
+              setMenu(null);
+            }}
+          >
+            {t(lang, 'folders.takeOut')}
+            <FolderOutput size={11} className="text-muted" />
+          </button>
+        )}
       </>
     )}
     <div className="my-1 border-t border-hair" /><button role="menuitem" className={item} onClick={remove}>{t(lang, 'workspace.delete')}<kbd className="font-mono text-[9.5px]">Del</kbd></button>
@@ -1732,4 +1915,206 @@ function DockedLog() {
     <button type="button" className="flex h-6 w-full items-center gap-2 border-b border-[#262d34] bg-[#1f262d] px-2 text-start" onClick={() => setOpen(!open)}><ChevronRight size={11} className={open ? 'rotate-90' : ''} /><span className="ui-label">{t(lang, 'workspace.log')}</span><span aria-hidden className="mx-auto w-9 border-t border-dashed border-[#384048]" /><span className="font-mono text-[9.5px] text-muted">{connected ? `live · ${rate} msg/min` : t(lang, 'workspace.paused')}</span></button>
     {open && <div className="app-scroll h-[126px] px-2 py-1 font-mono text-[10.5px] leading-[1.75]">{entries.length ? entries.map((entry) => <div key={entry.id} className={`grid grid-cols-[58px_58px_minmax(0,1fr)] gap-1 ${entry.kind === 'obs-error' ? 'text-accent-text' : 'text-ink'}`}><span className="text-faint">{formatTime(entry.timestamp)}</span><span className={entry.kind === 'trigger' ? 'text-accent-deep' : 'text-muted'}>{LOG_KIND[entry.kind]}</span><span dir="auto" className="truncate">{entry.message}</span></div>) : <div className="text-muted">{t(lang, 'workspace.noActivity')}</div>}</div>}
   </section>;
+}
+
+/** A folder on the Commands page: a header (open/close, name, count, actions) over its commands; commands drop onto it. */
+function FolderSection({
+  name,
+  count,
+  collapsed,
+  isFirst,
+  isLast,
+  canReorder,
+  startRenaming,
+  onRenameStarted,
+  allRows,
+  dropActive,
+  dragging,
+  onDragOver,
+  onDragLeave,
+  onDrop,
+  lang,
+  children,
+}: {
+  name: string;
+  count: number;
+  collapsed: boolean;
+  isFirst: boolean;
+  isLast: boolean;
+  canReorder: boolean;
+  startRenaming: boolean;
+  onRenameStarted: () => void;
+  allRows: CommandRow[];
+  dropActive: boolean;
+  dragging: boolean;
+  onDragOver: () => void;
+  onDragLeave: () => void;
+  onDrop: () => void;
+  lang: 'en' | 'ar';
+  children: React.ReactNode;
+}) {
+  const store = useCommandFolderStore.getState();
+  const [renaming, setRenaming] = useState(false);
+  const [draft, setDraft] = useState(name);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [taken, setTaken] = useState(false);
+
+  useEffect(() => {
+    if (!startRenaming) return;
+    setDraft(name);
+    setRenaming(true);
+    onRenameStarted();
+  }, [startRenaming, name, onRenameStarted]);
+
+  const stopRenaming = () => {
+    setRenaming(false);
+    setTaken(false);
+  };
+  const commitRename = () => {
+    const clean = cleanFolderName(draft);
+    if (!clean || clean === name) return stopRenaming();
+    if (store.rename(name, clean, allRows)) stopRenaming();
+    else setTaken(true);
+  };
+
+  // While dragging, a closed folder opens so it is clear where the command lands
+  const open = !collapsed || dragging;
+  const iconButton =
+    'grid size-[26px] place-items-center rounded-[4px] text-muted transition-colors hover:bg-white/[0.08] hover:text-ink disabled:opacity-30 disabled:hover:bg-transparent';
+
+  return (
+    <section
+      aria-label={name}
+      onDragOver={(event) => {
+        event.preventDefault();
+        event.dataTransfer.dropEffect = 'move';
+        onDragOver();
+      }}
+      onDragLeave={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) onDragLeave();
+      }}
+      onDrop={(event) => {
+        event.preventDefault();
+        onDrop();
+      }}
+      className={`rounded-[8px] border transition-colors ${dropActive ? 'border-accent bg-accent/[0.08]' : 'border-white/[0.06] bg-white/[0.015]'}`}
+    >
+      <header className="group/folder flex h-[42px] items-center gap-1.5 ps-1.5 pe-2">
+        {renaming ? (
+          <form
+            className="flex min-w-0 flex-1 items-center gap-2 px-1.5"
+            onSubmit={(event) => {
+              event.preventDefault();
+              commitRename();
+            }}
+          >
+            <FolderOpen size={15} aria-hidden className="ms-[22px] shrink-0 text-[#a5b4fc]" />
+            <input
+              autoFocus
+              value={draft}
+              maxLength={60}
+              dir="auto"
+              onFocus={(event) => event.currentTarget.select()}
+              onChange={(event) => {
+                setDraft(event.target.value);
+                setTaken(false);
+              }}
+              onBlur={commitRename}
+              onKeyDown={(event) => {
+                if (event.key === 'Escape') stopRenaming();
+              }}
+              aria-label={t(lang, 'folders.rename')}
+              aria-invalid={taken}
+              className={`h-[28px] w-[240px] min-w-0 rounded-[4px] border bg-[#1a2228] px-2 text-[13px] text-ink focus:outline-none ${
+                taken ? 'border-[#f87171]' : 'border-white/[0.14] focus:border-accent'
+              }`}
+            />
+            {taken && <span className="truncate text-[11.5px] text-[#f87171]">{t(lang, 'folders.nameTaken')}</span>}
+          </form>
+        ) : (
+          <button
+            type="button"
+            onClick={() => store.toggleCollapsed(name)}
+            aria-expanded={!collapsed}
+            title={collapsed ? t(lang, 'folders.expand') : t(lang, 'folders.collapse')}
+            className="flex h-[32px] min-w-0 flex-1 items-center gap-2 rounded-[4px] px-1.5 text-start hover:bg-white/[0.04]"
+          >
+            <ChevronRight
+              size={14}
+              aria-hidden
+              className={`shrink-0 text-muted transition-transform ${collapsed ? 'rtl:-scale-x-100' : 'rotate-90'}`}
+            />
+            {collapsed ? (
+              <Folder size={15} aria-hidden className="shrink-0 text-[#a5b4fc]" />
+            ) : (
+              <FolderOpen size={15} aria-hidden className="shrink-0 text-[#a5b4fc]" />
+            )}
+            <span className="truncate font-sans text-[13.5px] font-semibold text-ink">
+              <bdi dir="auto">{name}</bdi>
+            </span>
+            <span className="shrink-0 rounded-full bg-white/[0.06] px-1.5 font-mono text-[11px] leading-[18px] text-muted">{count}</span>
+          </button>
+        )}
+        {!renaming && confirmDelete && (
+          <div className="flex shrink-0 items-center gap-2">
+            <span className="hidden text-[12px] text-muted md:inline">{t(lang, 'folders.deleteConfirm')}</span>
+            <button
+              type="button"
+              onClick={() => store.remove(name, allRows)}
+              className="h-[26px] rounded-[4px] bg-[#b91c1c] px-2.5 text-[12px] font-semibold text-white hover:bg-[#dc2626]"
+            >
+              {t(lang, 'folders.deleteYes')}
+            </button>
+            <button type="button" onClick={() => setConfirmDelete(false)} className={iconButton} aria-label={t(lang, 'folders.cancel')}>
+              <X size={13} />
+            </button>
+          </div>
+        )}
+        {!renaming && !confirmDelete && (
+          <div className="flex shrink-0 items-center opacity-0 transition-opacity focus-within:opacity-100 group-hover/folder:opacity-100">
+            {canReorder && (
+              <>
+                <button type="button" disabled={isFirst} onClick={() => store.nudge(name, -1)} className={iconButton} title={t(lang, 'folders.moveUp')} aria-label={t(lang, 'folders.moveUp')}>
+                  <ChevronUp size={14} />
+                </button>
+                <button type="button" disabled={isLast} onClick={() => store.nudge(name, 1)} className={iconButton} title={t(lang, 'folders.moveDown')} aria-label={t(lang, 'folders.moveDown')}>
+                  <ChevronDown size={14} />
+                </button>
+              </>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                setDraft(name);
+                setRenaming(true);
+              }}
+              className={iconButton}
+              title={t(lang, 'folders.rename')}
+              aria-label={t(lang, 'folders.rename')}
+            >
+              <Pencil size={13} />
+            </button>
+            <button type="button" onClick={() => setConfirmDelete(true)} className={iconButton} title={t(lang, 'folders.delete')} aria-label={t(lang, 'folders.delete')}>
+              <Trash2 size={13} />
+            </button>
+          </div>
+        )}
+      </header>
+      {open && (
+        <div className="px-2 pb-2">
+          {count === 0 ? (
+            <p
+              className={`rounded-[6px] border border-dashed px-3 py-3 text-center text-[12px] ${
+                dropActive ? 'border-accent/60 text-ink' : 'border-white/[0.1] text-muted'
+              }`}
+            >
+              {t(lang, 'folders.empty')}
+            </p>
+          ) : (
+            <ul className="flex flex-col gap-1 border-s-2 border-white/[0.07] ps-2">{children}</ul>
+          )}
+        </div>
+      )}
+    </section>
+  );
 }

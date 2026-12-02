@@ -1,5 +1,6 @@
 import { extractBaseTitle, hasCounterPattern, stripCounterFromTitle } from './counterRules.ts';
 import { chatterIdentifiersMatch } from './chatterNormalization.ts';
+import { containsWord } from './wordMatch.ts';
 import type { AiConditionRule, AiUserRestriction, ChatMessage } from '../rpc/contracts';
 
 export interface AutoReplyRule {
@@ -8,7 +9,7 @@ export interface AutoReplyRule {
   response: string;
   enabled: boolean;
   cooldownSeconds: number;
-  matchMode: 'exact' | 'startsWith' | 'contains' | 'regex';
+  matchMode: 'exact' | 'startsWith' | 'contains' | 'anywhere' | 'regex';
 }
 
 export type AutoReplyMatchMode = AutoReplyRule['matchMode'];
@@ -28,14 +29,6 @@ export function matchesAutoReply(message: string, trigger: string, mode: AutoRep
   const normalizedMessage = normalizeTrigger(message);
   if (!normalizedMessage) return false;
 
-  if (mode === 'regex') {
-    try {
-      return new RegExp(normalizedTrigger, 'iu').test(message);
-    } catch {
-      return false;
-    }
-  }
-
   const lowerMsg = normalizedMessage.toLowerCase();
   const lowerTrig = normalizedTrigger.toLowerCase();
 
@@ -50,7 +43,13 @@ export function matchesAutoReply(message: string, trigger: string, mode: AutoRep
     );
   }
 
+  // Contains: the trigger as its own word ("brb" in "im going brb rn", "برب" in "يلا برب")
   if (mode === 'contains') {
+    return [lowerTrig, trigWithBang, trigNoBang].some((term) => containsWord(lowerMsg, term));
+  }
+
+  // Anywhere: the trigger anywhere in the message, even inside another word (also what old Regex rules became)
+  if (mode === 'anywhere' || mode === 'regex') {
     return (
       lowerMsg.includes(lowerTrig) ||
       lowerMsg.includes(trigWithBang) ||

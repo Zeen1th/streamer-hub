@@ -1,4 +1,5 @@
 import type { ActionTrigger } from '../rpc/contracts.ts';
+import { containsWord } from './wordMatch.ts';
 
 /**
  * Every chat command a Twitch Chat trigger answers to, cleaned and without repeats.
@@ -25,12 +26,15 @@ export function chatMessageMatchesTrigger(
   const rawMsg = chatMessage.trim().toLowerCase();
   if (!rawMsg) return false;
   const mode = trigger.matchMode || 'startsWith';
-  return triggerChatCommands(trigger).some((command) => {
-    const cmd = command.toLowerCase();
-    if (mode === 'exact') return rawMsg === cmd;
-    if (mode === 'contains') return rawMsg.includes(cmd);
-    return rawMsg === cmd || rawMsg.startsWith(`${cmd} `);
-  });
+  return triggerChatCommands(trigger).some((command) => commandHits(mode, rawMsg, command.toLowerCase()));
+}
+
+/** exact: the whole line; contains: as its own word; anywhere: even inside a word; startsWith: first word. */
+function commandHits(mode: NonNullable<ActionTrigger['matchMode']>, rawMsg: string, cmd: string): boolean {
+  if (mode === 'exact') return rawMsg === cmd;
+  if (mode === 'contains') return containsWord(rawMsg, cmd);
+  if (mode === 'anywhere') return rawMsg.includes(cmd);
+  return rawMsg === cmd || rawMsg.startsWith(`${cmd} `);
 }
 
 /** The chat command (of the trigger list) that a chat line used, longest first, or null when none did. */
@@ -45,7 +49,7 @@ export function matchedChatCommand(
     const mode = trigger.matchMode || 'startsWith';
     for (const command of triggerChatCommands(trigger)) {
       const cmd = command.toLowerCase();
-      const hit = mode === 'exact' ? rawMsg === cmd : mode === 'contains' ? rawMsg.includes(cmd) : rawMsg === cmd || rawMsg.startsWith(`${cmd} `);
+      const hit = commandHits(mode, rawMsg, cmd);
       if (hit && (best === null || command.length > best.length)) best = command;
     }
   }

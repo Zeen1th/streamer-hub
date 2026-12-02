@@ -202,6 +202,10 @@ public sealed class HostController : IDisposable
         }
         else
         {
+            // One Twitch window does the clicking, so when a reward timed out several lead mods they go one after
+            // another. The 2 minute limit starts at each one's turn, not while it waits behind the others.
+            try { await _leadRestoreGate.WaitAsync(_shutdown).ConfigureAwait(false); }
+            catch (OperationCanceledException) { return (false, "failed"); }
             try
             {
                 var dashboardLogin = await Dashboard.GetLoggedInLoginAsync().ConfigureAwait(false);
@@ -214,6 +218,7 @@ public sealed class HostController : IDisposable
                     var (ok, error) = await Dashboard.GiveLeadModeratorAsync(channel, login, cts.Token).ConfigureAwait(false);
                     if (ok)
                     {
+                        (_twitch as TwitchIrcClient)?.RememberLeadMod(login);
                         Log("system", $"LEAD MODERATOR GIVEN BACK · {login}");
                         PostEvent(Events.TwitchLeadModRestored, new { login });
                         return (true, null);
@@ -226,6 +231,10 @@ public sealed class HostController : IDisposable
             {
                 reason = "failed";
                 Log("system", $"LEAD MODERATOR NOT GIVEN BACK · {login} · {ex.Message}");
+            }
+            finally
+            {
+                _leadRestoreGate.Release();
             }
         }
         PostEvent(Events.TwitchLeadModRestoreNeeded, new { login, reason });
@@ -250,6 +259,7 @@ public sealed class HostController : IDisposable
     private readonly SettingsStore _settings;
     private readonly string _appData;
     private readonly StatsBackupStore _statsBackup;
+    private readonly PerksStore _perks;
     private readonly ChatOverlayHostBridge _chatOverlay;
     private readonly ObsFileWriter _obs = new();
     private readonly ObsWebSocketClient _obsWs = new();
@@ -432,6 +442,7 @@ public sealed class HostController : IDisposable
     private int _botAuthorizeInProgress;
     private string _twitchChannel = string.Empty;
     private TwitchDashboardWindow? _dashboard;
+    private readonly SemaphoreSlim _leadRestoreGate = new(1, 1);
 
     /// <summary>The logged-in Twitch dashboard window that gives Lead Moderator back (created on first use).</summary>
     private TwitchDashboardWindow Dashboard => _dashboard ??= new TwitchDashboardWindow(DashboardFolder, _form, message => Log("system", message));
@@ -460,6 +471,7 @@ public sealed class HostController : IDisposable
         _settings = settings;
         _appData = appData;
         _statsBackup = new StatsBackupStore(appData);
+        _perks = new PerksStore(appData);
         _chatOverlay = new ChatOverlayHostBridge(settings, chatOverlayServer);
         _tokens = new TokenVault(Path.Combine(appData, "token.bin"));
         _botTokens = new TokenVault(Path.Combine(appData, "bot-token.bin"));
@@ -1491,6 +1503,47 @@ public sealed class HostController : IDisposable
             var result = await _twitch.UnvipUserAsync(target, ct).ConfigureAwait(false);
             return new { ok = result.Ok, error = result.Error };
         });
+        _dispatcher.Register(Channels.TwitchModerationStealVip, async (payload, ct) =>
+        {
+            var request = Json.Deserialize<StealVipPayload>(payload ?? default);
+            if (string.IsNullOrWhiteSpace(request?.Thief) || string.IsNullOrWhiteSpace(request.Target))
+                return new { ok = false, error = (string?)"EMPTY_TARGET", thiefLostMod = false };
+            if (_twitch.State != TwitchState.Connected) return new { ok = false, error = (string?)"TWITCH CHAT IS NOT CONNECTED", thiefLostMod = false };
+            var thief = ResolveKnownTarget(request.Thief);
+            var target = ResolveKnownTarget(request.Target);
+
+            var targetVip = await _twitch.CheckIsVipAsync(target, ct).ConfigureAwait(false);
+            if (!targetVip.Ok) return new { ok = false, error = targetVip.Error, thiefLostMod = false };
+            var thiefVip = await _twitch.CheckIsVipAsync(thief, ct).ConfigureAwait(false);
+            if (!thiefVip.Ok) return new { ok = false, error = thiefVip.Error, thiefLostMod = false };
+            var refusal = VipSteal.Refusal(thief, target, _twitchChannel.Trim().TrimStart('#'), thiefVip.IsVip, targetVip.IsVip);
+            if (refusal is not null) return new { ok = false, error = (string?)refusal, thiefLostMod = false };
+
+            var thiefMod = await _twitch.CheckIsModeratorAsync(thief, ct).ConfigureAwait(false);
+            if (!thiefMod.Ok) return new { ok = false, error = thiefMod.Error, thiefLostMod = false };
+
+            var outcome = await VipSteal.RunAsync(thief, target, thiefMod.IsMod, new VipStealActions(_twitch, ct)).ConfigureAwait(false);
+            Log(outcome.Ok ? "trigger" : "obs-error",
+                outcome.Ok
+                    ? $"VIP stolen: {thief} took VIP from {target}{(outcome.ThiefLostMod ? " (gave up moderator)" : string.Empty)}"
+                    : $"VIP steal by {thief} from {target} failed: {outcome.Error}");
+            return new { ok = outcome.Ok, error = outcome.Error, thiefLostMod = outcome.ThiefLostMod };
+        });
+        _dispatcher.Register(Channels.TwitchPinMessage, async (payload, ct) =>
+        {
+            var request = Json.Deserialize<PinMessagePayload>(payload ?? default);
+            if (string.IsNullOrWhiteSpace(request?.MessageId)) return new { ok = false, error = (string?)"EMPTY_MESSAGE_ID" };
+            if (_twitch.State != TwitchState.Connected) return new { ok = false, error = (string?)"TWITCH CHAT IS NOT CONNECTED" };
+            var result = await _twitch.PinChatMessageAsync(request.MessageId, request.DurationSeconds, ct).ConfigureAwait(false);
+            return new { ok = result.Ok, error = result.Error };
+        });
+        _dispatcher.Register(Channels.PerksLoad, (_, _) => Task.FromResult<object?>(new { json = _perks.Load() }));
+        _dispatcher.Register(Channels.PerksSave, (payload, _) =>
+        {
+            var request = Json.Deserialize<PerksSavePayload>(payload ?? default);
+            var ok = _perks.Save(request?.Json, out var error);
+            return Task.FromResult<object?>(new { ok, error });
+        });
         _dispatcher.Register(Channels.TwitchModerationClear, async (_, ct) =>
         {
             if (_twitch.State != TwitchState.Connected) return new { ok = false, error = "TWITCH CHAT IS NOT CONNECTED" };
@@ -2010,6 +2063,11 @@ public sealed class HostController : IDisposable
                 animation = string.IsNullOrWhiteSpace(req.Animation) ? "zoom" : req.Animation,
                 size = Math.Clamp(req.Size, 10, 100),
                 caption = req.ShowCaption ? caption : string.Empty,
+                // The page checks these and falls back to the old look (purple band below) for anything unknown
+                captionPlacement = req.CaptionPlacement ?? "below",
+                captionBackground = req.CaptionBackground ?? "accent",
+                captionColor = req.CaptionColor ?? "#7c3aed",
+                captionOpacity = Math.Clamp(req.CaptionOpacity ?? 85, 0, 100),
             };
 
             await _chatOverlay.PublishShowClipAsync(broadcastPayload, ct).ConfigureAwait(false);
@@ -2373,6 +2431,18 @@ public sealed class HostController : IDisposable
             Log("trigger", gift.Count > 1
                 ? $"GIFT SUBS · {gift.GifterName} gifted {gift.Count} subs!"
                 : $"GIFT SUB · {gift.GifterName} gifted a sub{(string.IsNullOrWhiteSpace(gift.RecipientName) ? string.Empty : " to " + gift.RecipientName)}!");
+        };
+        _twitch.SubReceived += sub =>
+        {
+            PostEvent(Events.TwitchSub, sub);
+            Log("trigger", sub.Months > 1
+                ? $"RESUB · {sub.UserName} resubscribed ({sub.Months} months)"
+                : $"NEW SUB · {sub.UserName} subscribed{(sub.IsPrime ? " with Prime" : string.Empty)}");
+        };
+        _twitch.CheerReceived += cheer =>
+        {
+            PostEvent(Events.TwitchCheer, cheer);
+            Log("trigger", $"CHEER · {cheer.UserName} cheered {cheer.Bits} bits");
         };
         _twitch.WatchStreakReceived += streak =>
         {
@@ -3594,3 +3664,11 @@ public sealed class HostController : IDisposable
     }
 }
 
+/// <summary>The Twitch calls a VIP steal needs, bound to one request's cancellation.</summary>
+internal sealed class VipStealActions(ITwitchClient twitch, CancellationToken ct) : VipSteal.IActions
+{
+    public Task<(bool Ok, string? Error)> Unmod(string login) => twitch.UnmodUserAsync(login, ct);
+    public Task<(bool Ok, string? Error)> Mod(string login) => twitch.ModUserAsync(login, ct);
+    public Task<(bool Ok, string? Error)> Vip(string login) => twitch.VipUserAsync(login, ct);
+    public Task<(bool Ok, string? Error)> Unvip(string login) => twitch.UnvipUserAsync(login, ct);
+}

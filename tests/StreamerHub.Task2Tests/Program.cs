@@ -17,11 +17,17 @@ await RunAsync("echo_tracker_expires_stale_entries", EchoTrackerExpiresStaleEntr
 await RunAsync("echo_tracker_handles_multiple_identical_messages", EchoTrackerHandlesMultipleIdenticalMessagesAsync);
 await RunAsync("parse_usernotice_raid_extracts_raider_and_viewers", ParseUsernoticeRaidExtractsRaiderAndViewersAsync);
 await RunAsync("parse_usernotice_watch_streak_extracts_streak_and_message", ParseUsernoticeWatchStreakExtractsStreakAndMessageAsync);
+await RunAsync("parse_subs_resubs_and_cheers", ParseSubsResubsAndCheersAsync);
 await RunAsync("single_instance_coordinator_enforces_single_instance_and_notifies_primary", SingleInstanceCoordinatorEnforcesSingleInstanceAndNotifiesPrimaryAsync);
 await RunAsync("pending_remod_manager_persists_and_restores_queue", PendingRemodManagerPersistsAndRestoresQueueAsync);
+await RunAsync("known_lead_mods_store_remembers_across_restarts", KnownLeadModsStoreRemembersAcrossRestartsAsync);
 await RunAsync("pending_remod_manager_calculates_backoff_and_records_retries", PendingRemodManagerCalculatesBackoffAndRecordsRetriesAsync);
 await RunAsync("parse_privmsg_extracts_lead_moderator_badge", ParsePrivmsgExtractsLeadModeratorBadgeAsync);
 await RunAsync("parse_privmsg_with_emotes_and_replies_extracts_correct_login", ParsePrivmsgWithEmotesAndRepliesExtractsCorrectLoginAsync);
+await RunAsync("vip_steal_refuses_what_it_cannot_do", VipStealRefusesAsync);
+await RunAsync("vip_steal_mod_gives_up_mod_and_rolls_back_on_failure", VipStealOrderAndRollbackAsync);
+await RunAsync("perks_store_keeps_a_copy_and_falls_back_to_bak", PerksStoreRoundTripAsync);
+await RunAsync("share_bundle_keeps_command_folders", ShareBundleKeepsFoldersAsync);
 await RunAsync("test_windows_mic", TestWindowsMicAsync);
 await RunAsync("test_edge_tts_william", TestEdgeTtsWilliamAsync);
 await RunAsync("test_obs_autodetect_local_config", TestObsAutoDetectLocalConfigAsync);
@@ -350,6 +356,36 @@ Task ParseUsernoticeRaidExtractsRaiderAndViewersAsync()
     return Task.CompletedTask;
 }
 
+Task ParseSubsResubsAndCheersAsync()
+{
+    const string subLine = "@display-name=Noura;login=noura;msg-id=sub;msg-param-sub-plan=1000;id=a1 :tmi.twitch.tv USERNOTICE #room";
+    AssertTrue(TwitchUsernoticeParser.TryParseSub(subLine, out var sub), "new sub parses");
+    AssertEqual("Noura", sub!.UserName, "sub name");
+    AssertEqual(1, sub.Months, "new sub is one month");
+    AssertFalse(sub.IsPrime, "paid sub");
+
+    const string resubLine = "@display-name=Khalid;login=khalid;msg-id=resub;msg-param-cumulative-months=14;msg-param-sub-plan=Prime;id=a2 :tmi.twitch.tv USERNOTICE #room :still here";
+    AssertTrue(TwitchUsernoticeParser.TryParseSub(resubLine, out var resub), "resub parses");
+    AssertEqual(14, resub!.Months, "resub months");
+    AssertTrue(resub.IsPrime, "prime resub");
+
+    const string giftLine = "@display-name=G;login=g;msg-id=subgift;msg-param-recipient-display-name=R :tmi.twitch.tv USERNOTICE #room";
+    AssertFalse(TwitchUsernoticeParser.TryParseSub(giftLine, out _), "a gift is not counted as a sub");
+
+    const string cheerLine = "@bits=250;display-name=Sara;id=c1;reply-parent-msg-body=hi!there :sara!sara@sara.tmi.twitch.tv PRIVMSG #room :Cheer250 gg";
+    AssertTrue(TwitchUsernoticeParser.TryParseCheer(cheerLine, out var cheer), "cheer parses");
+    AssertEqual(250, cheer!.Bits, "bits");
+    AssertEqual("sara", cheer.UserLogin, "login from the prefix, not from a ! inside a tag");
+    AssertFalse(cheer.Anonymous, "named cheer");
+
+    const string anonLine = "@bits=100;display-name=AnAnonymousCheerer :ananonymouscheerer!ananonymouscheerer@x.tmi.twitch.tv PRIVMSG #room :Anon100";
+    AssertTrue(TwitchUsernoticeParser.TryParseCheer(anonLine, out var anon), "anonymous cheer parses");
+    AssertTrue(anon!.Anonymous, "anonymous");
+
+    AssertFalse(TwitchUsernoticeParser.TryParseCheer("@display-name=Sara :sara!sara@sara.tmi.twitch.tv PRIVMSG #room :hello", out _), "no bits, no cheer");
+    return Task.CompletedTask;
+}
+
 Task ParseUsernoticeWatchStreakExtractsStreakAndMessageAsync()
 {
     const string streakLine = "@badge-info=;badges=viewer/1;color=#00FFAA;display-name=FaithfulViewer;login=faithfulviewer;msg-id=viewermilestone;msg-param-category=watch-streak;msg-param-value=7;room-id=999;user-id=112233 :tmi.twitch.tv USERNOTICE #room :7 streams in a row!";
@@ -412,6 +448,32 @@ async Task SingleInstanceCoordinatorEnforcesSingleInstanceAndNotifiesPrimaryAsyn
     {
         AssertTrue(nextPrimary.IsPrimary, "subsequent instance must become primary after prior primary is disposed");
     }
+}
+
+Task KnownLeadModsStoreRemembersAcrossRestartsAsync()
+{
+    var tempFile = Path.Combine(Path.GetTempPath(), $"streamerhub_leads_test_{Guid.NewGuid():N}.json");
+    try
+    {
+        var store = new KnownLeadModsStore(tempFile);
+        store.Set("111", "lead_one", true);
+        store.Set("222", "lead_two", true);
+        store.Set("333", "plain_mod", false);
+
+        var reloaded = new KnownLeadModsStore(tempFile);
+        AssertTrue(reloaded.Contains("111", null), "first lead mod known by id after restart");
+        AssertTrue(reloaded.Contains(null, "LEAD_TWO"), "second lead mod known by login, any case");
+        AssertTrue(!reloaded.Contains("333", "plain_mod"), "plain mod is not a lead mod");
+
+        reloaded.Set("111", "lead_one", false);
+        AssertTrue(!new KnownLeadModsStore(tempFile).Contains("111", "lead_one"), "a mod badge without Lead forgets them");
+        AssertTrue(new KnownLeadModsStore(tempFile).Contains("222", "lead_two"), "other lead mods stay");
+    }
+    finally
+    {
+        if (File.Exists(tempFile)) File.Delete(tempFile);
+    }
+    return Task.CompletedTask;
 }
 
 Task PendingRemodManagerPersistsAndRestoresQueueAsync()
@@ -547,6 +609,80 @@ Task ParsePrivmsgWithEmotesAndRepliesExtractsCorrectLoginAsync()
     return Task.CompletedTask;
 }
 
+Task VipStealRefusesAsync()
+{
+    AssertEqual(VipSteal.SameUser, VipSteal.Refusal("@Noura", "noura", "streamer", false, true), "same viewer");
+    AssertEqual(VipSteal.ThiefIsBroadcaster, VipSteal.Refusal("Streamer", "noura", "streamer", false, true), "the streamer cannot steal");
+    AssertEqual(VipSteal.TargetNotVip, VipSteal.Refusal("khalid", "streamer", "streamer", false, true), "the streamer has no VIP to lose");
+    AssertEqual(VipSteal.TargetNotVip, VipSteal.Refusal("khalid", "noura", "streamer", false, false), "target not VIP");
+    AssertEqual(VipSteal.AlreadyVip, VipSteal.Refusal("khalid", "noura", "streamer", true, true), "thief already VIP");
+    AssertEqual<string?>(null, VipSteal.Refusal("khalid", "noura", "streamer", false, true), "can steal");
+    return Task.CompletedTask;
+}
+
+async Task VipStealOrderAndRollbackAsync()
+{
+    var ok = new FakeVipActions();
+    var outcome = await VipSteal.RunAsync("modguy", "noura", thiefIsMod: true, ok);
+    AssertTrue(outcome.Ok, "steal works");
+    AssertTrue(outcome.ThiefLostMod, "mod gave up the role");
+    AssertSequenceEqual(new[] { "unmod modguy", "unvip noura", "vip modguy" }, ok.Calls, "mod role goes first, then the swap");
+
+    var plain = new FakeVipActions();
+    await VipSteal.RunAsync("viewer", "noura", thiefIsMod: false, plain);
+    AssertSequenceEqual(new[] { "unvip noura", "vip viewer" }, plain.Calls, "a viewer keeps nothing to give up");
+
+    var vipFails = new FakeVipActions { Fail = "vip modguy" };
+    var failed = await VipSteal.RunAsync("modguy", "noura", thiefIsMod: true, vipFails);
+    AssertFalse(failed.Ok, "failure reported");
+    AssertSequenceEqual(new[] { "unmod modguy", "unvip noura", "vip modguy", "vip noura", "mod modguy" }, vipFails.Calls, "target gets VIP back and thief gets mod back");
+
+    var unvipFails = new FakeVipActions { Fail = "unvip noura" };
+    await VipSteal.RunAsync("modguy", "noura", thiefIsMod: true, unvipFails);
+    AssertSequenceEqual(new[] { "unmod modguy", "unvip noura", "mod modguy" }, unvipFails.Calls, "thief gets mod back when the target keeps VIP");
+}
+
+Task PerksStoreRoundTripAsync()
+{
+    var dir = Path.Combine(Path.GetTempPath(), "sh-perks-" + Guid.NewGuid().ToString("N"));
+    try
+    {
+        var store = new StreamerHub.Core.Storage.PerksStore(dir);
+        AssertEqual<string?>(null, store.Load(), "nothing saved yet");
+        AssertFalse(store.Save("[1,2]", out _), "only a JSON object is kept");
+        AssertFalse(store.Save("not json", out _), "junk refused");
+        AssertTrue(store.Save("{\"updatedAt\":1}", out _), "first save");
+        AssertTrue(store.Save("{\"updatedAt\":2}", out _), "second save");
+        AssertEqual<string?>("{\"updatedAt\":2}", store.Load(), "latest copy");
+        File.WriteAllText(Path.Combine(dir, "stream-perks.json"), "{broken");
+        AssertEqual<string?>("{\"updatedAt\":1}", store.Load(), "damaged file falls back to .bak");
+    }
+    finally
+    {
+        try { Directory.Delete(dir, true); } catch { }
+    }
+    return Task.CompletedTask;
+}
+
+Task ShareBundleKeepsFoldersAsync()
+{
+    var bundle = StreamerHub.Core.Storage.ShareBundles.Build(
+        new[] { new Counter { Id = "c1", Name = "Deaths", Folder = "Games" } },
+        new[] { new AutoReply { Id = "r1", Trigger = "!discord", Folder = "Links" } },
+        new[] { new CommandSequence { Id = "s1", Name = "Hello", Folder = "Games" } },
+        Array.Empty<ChatOverlayInstance>(),
+        includeCommands: true,
+        includeOverlays: false,
+        appVersion: "test");
+    var json = StreamerHub.Core.Storage.ShareBundles.Serialize(bundle);
+    AssertTrue(StreamerHub.Core.Storage.ShareBundles.TryParse(json, out var parsed, out _), "parses");
+    var merged = StreamerHub.Core.Storage.ShareBundles.Merge(new List<Counter>(), new List<AutoReply>(), new List<CommandSequence>(), new List<ChatOverlayInstance>(), parsed);
+    AssertEqual("Games", merged.Counters[0].Folder, "counter folder");
+    AssertEqual("Links", merged.AutoReplies[0].Folder, "reply folder");
+    AssertEqual("Games", merged.Sequences[0].Folder, "sequence folder");
+    return Task.CompletedTask;
+}
+
 static void AssertEqual<T>(T expected, T actual, string label)
 {
     if (!EqualityComparer<T>.Default.Equals(expected, actual))
@@ -585,4 +721,19 @@ static void AssertSequenceEqual<T>(IReadOnlyList<T> expected, IReadOnlyList<T> a
             throw new InvalidOperationException($"{label}: mismatch at index {i}; expected '{expected[i]}' but got '{actual[i]}'");
         }
     }
+}
+
+sealed class FakeVipActions : VipSteal.IActions
+{
+    public List<string> Calls { get; } = new();
+    public string? Fail { get; init; }
+    private Task<(bool Ok, string? Error)> Do(string call)
+    {
+        Calls.Add(call);
+        return Task.FromResult(call == Fail ? (false, (string?)"nope") : (true, (string?)null));
+    }
+    public Task<(bool Ok, string? Error)> Unmod(string login) => Do("unmod " + login);
+    public Task<(bool Ok, string? Error)> Mod(string login) => Do("mod " + login);
+    public Task<(bool Ok, string? Error)> Vip(string login) => Do("vip " + login);
+    public Task<(bool Ok, string? Error)> Unvip(string login) => Do("unvip " + login);
 }

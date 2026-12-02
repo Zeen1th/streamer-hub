@@ -469,3 +469,21 @@ test('MessageDeduplicator catches and suppresses duplicate message IDs', () => {
   dedup.isDuplicate('msg-6'); // pushes out msg-1
   assert.equal(dedup.isDuplicate('msg-1'), false); // evicted, so treated as fresh
 });
+
+test('Contains matches the trigger only as its own word, in English and Arabic', () => {
+  assert.equal(matchesAutoReply('im going brb rn', 'brb', 'contains'), true);
+  assert.equal(matchesAutoReply('BRB!', 'brb', 'contains'), true);
+  assert.equal(matchesAutoReply('brbr', 'brb', 'contains'), false);
+  assert.equal(matchesAutoReply('abrb later', 'brb', 'contains'), false);
+  assert.equal(matchesAutoReply('يلا برب', 'برب', 'contains'), true);
+  assert.equal(matchesAutoReply('برب، بس دقيقة', 'برب', 'contains'), true);
+  assert.equal(matchesAutoReply('وبرب', 'برب', 'contains'), false);
+  assert.equal(matchesAutoReply('بربع', 'برب', 'contains'), false);
+});
+
+test('Anywhere (the old Contains) still matches inside other words, and old Regex rules act the same', () => {
+  assert.equal(matchesAutoReply('brbr', 'brb', 'anywhere'), true);
+  assert.equal(matchesAutoReply('وبرب', 'برب', 'anywhere'), true);
+  assert.equal(matchesAutoReply('xbrbx', 'brb', 'regex'), true);
+  assert.equal(matchesAutoReply('hello', 'h.llo', 'regex'), false);
+});

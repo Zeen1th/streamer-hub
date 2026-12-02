@@ -1,10 +1,10 @@
 import { useState } from 'react';
-import { Gamepad2, LayoutGrid, MessageCircle, Pencil, Plus, RotateCcw, Trophy, Check } from 'lucide-react';
+import { Bookmark, Gamepad2, LayoutGrid, MessageCircle, Pencil, Plus, RotateCcw, Save, Trash2, Trophy, Check, X } from 'lucide-react';
 import { useConnectionStore } from '../../../store/connectionStore';
 import { useHomeLayoutStore } from '../../../store/homeLayoutStore';
 import { useSequenceStore } from '../../../store/sequenceStore';
 import { useStatsStore } from '../../../store/statsStore';
-import { LAYOUT_PRESETS, availableWidgets, type LayoutItem } from '../../../lib/homeLayout';
+import { LAYOUT_PRESETS, MAX_CUSTOM_PRESETS, availableWidgets, cleanPresetName, sameLayout, type CustomLayoutPreset } from '../../../lib/homeLayout';
 import { formatDuration } from '../../../lib/stats';
 import { useNow } from '../../../lib/useNow';
 import { cn } from '../../../lib/cn';
@@ -16,8 +16,6 @@ const PRESET_META: Record<string, { icon: typeof Gamepad2; label: HomeTextKey }>
   chatting: { icon: MessageCircle, label: 'profile.chatting' },
   speedrun: { icon: Trophy, label: 'profile.speedrun' },
 };
-
-const sameLayout = (a: readonly LayoutItem[], b: readonly LayoutItem[]) => a.length === b.length && a.every((item, i) => item.id === b[i].id && item.size === b[i].size);
 
 /** Connection status as plain text with a dot, not a pill. */
 function StatusChip({ label, on, onText, offText }: { label: string; on: boolean; onText: string; offText: string }) {
@@ -40,8 +38,10 @@ export function HomeView() {
   const broadcasterDisplayName = useConnectionStore((s) => s.broadcasterDisplayName);
   const obsConnected = useSequenceStore((s) => s.obsConnected);
   const startedAt = useStatsStore((s) => s.session.startedAt);
+  const streamLive = useStatsStore((s) => s.streamLive);
 
   const items = useHomeLayoutStore((s) => s.items);
+  const customPresets = useHomeLayoutStore((s) => s.presets);
   const { add, remove, resize, nudge, move, configure, replaceLayout, resetLayout } = useHomeLayoutStore.getState();
 
   const streamerName = broadcasterDisplayName || (twitchChannel ? twitchChannel.replace(/^#+/, '') : '');
@@ -61,7 +61,11 @@ export function HomeView() {
             <StatusChip label={h('header.twitch')} on={twitchConnected} onText={h('header.on')} offText={h('header.off')} />
             <StatusChip label={h('header.obs')} on={obsConnected} onText={h('header.on')} offText={h('header.off')} />
             {/* The duration is isolated left-to-right (U+2066..U+2069) so "0m" keeps its order inside Arabic text */}
-            <span className="text-[12.5px] text-muted">{h('header.streamFor', { t: `⁦${formatDuration(now - startedAt)}⁩` })}</span>
+            {/* Only Twitch's own answer counts: the clock runs while live and says so when not; unknown shows nothing */}
+            {streamLive === 'live' && (
+              <span className="text-[12.5px] text-muted">{h('header.streamFor', { t: `⁦${formatDuration(now - startedAt)}⁩` })}</span>
+            )}
+            {streamLive === 'offline' && <span className="text-[12.5px] text-muted">{h('header.notLive')}</span>}
           </div>
         </div>
 
@@ -87,6 +91,26 @@ export function HomeView() {
                 >
                   <Icon size={14} aria-hidden />
                   <span>{h(meta.label)}</span>
+                </button>
+              );
+            })}
+            {customPresets.map((preset) => {
+              const active = sameLayout(items, preset.items);
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  onClick={() => replaceLayout(preset.items)}
+                  aria-pressed={active}
+                  className={cn(
+                    'relative inline-flex h-[32px] max-w-[180px] items-center gap-1.5 rounded-[4px] px-3 text-[13px] transition-colors',
+                    active
+                      ? 'font-semibold text-ink after:absolute after:start-1/2 after:bottom-[1px] after:h-[3px] after:w-4 after:-translate-x-1/2 after:rounded-full after:bg-accent rtl:after:translate-x-1/2'
+                      : 'text-muted hover:bg-white/[0.05] hover:text-ink',
+                  )}
+                >
+                  <Bookmark size={14} aria-hidden className="shrink-0" />
+                  <bdi dir="auto" className="truncate">{preset.name}</bdi>
                 </button>
               );
             })}
@@ -117,6 +141,7 @@ export function HomeView() {
               <RotateCcw size={12} /> {h('edit.reset')}
             </button>
           </div>
+          <CustomPresetsEditor presets={customPresets} />
           {addable.length === 0 ? (
             <p className="text-[11.5px] text-[#9aa3af]">{h('edit.allAdded')}</p>
           ) : (
@@ -176,5 +201,160 @@ export function HomeView() {
         </div>
       )}
     </section>
+  );
+}
+
+/** Customize panel: save the current layout under a name, rename or delete saved ones. */
+function CustomPresetsEditor({ presets }: { presets: CustomLayoutPreset[] }) {
+  const { h } = useHomeText();
+  const { savePreset, renamePreset, removePreset } = useHomeLayoutStore.getState();
+  const [name, setName] = useState('');
+  const [renamingId, setRenamingId] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState('');
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+
+  const clean = cleanPresetName(name);
+  const overwrites = presets.find((p) => p.name.toLocaleLowerCase() === clean.toLocaleLowerCase());
+  const full = !overwrites && presets.length >= MAX_CUSTOM_PRESETS;
+  const renameClean = cleanPresetName(renameDraft);
+  const renameTaken = presets.some((p) => p.id !== renamingId && p.name.toLocaleLowerCase() === renameClean.toLocaleLowerCase());
+
+  const save = () => {
+    if (!clean || full) return;
+    savePreset(clean);
+    setName('');
+  };
+  const commitRename = () => {
+    if (renamingId && renameClean && !renameTaken) renamePreset(renamingId, renameClean);
+    setRenamingId(null);
+  };
+
+  const iconButton = 'grid size-[26px] shrink-0 place-items-center rounded-[4px] text-[#9aa3af] transition-colors hover:bg-white/[0.08] hover:text-white';
+
+  return (
+    <div className="mb-3.5 border-b border-white/[0.08] pb-3.5">
+      <div className="mb-2 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+        <h2 className="flex items-center gap-2 text-[12.5px] font-semibold text-ink">
+          <Bookmark size={14} className="text-[#a5b4fc]" aria-hidden />
+          {h('presets.title')}
+        </h2>
+        <p className="text-[11.5px] text-[#9aa3af]">{h('presets.hint')}</p>
+      </div>
+
+      <form
+        className="flex flex-wrap items-center gap-2"
+        onSubmit={(event) => {
+          event.preventDefault();
+          save();
+        }}
+      >
+        <input
+          value={name}
+          onChange={(event) => setName(event.target.value)}
+          maxLength={40}
+          dir="auto"
+          placeholder={h('presets.namePlaceholder')}
+          aria-label={h('presets.namePlaceholder')}
+          className="h-[30px] min-w-0 flex-1 basis-[180px] rounded-[4px] border border-white/[0.1] bg-[#1a2228] px-2.5 text-[12.5px] text-ink placeholder:text-[#7d8792] focus:border-accent focus:outline-none sm:max-w-[260px]"
+        />
+        <button
+          type="submit"
+          disabled={!clean || full}
+          className="inline-flex h-[30px] items-center gap-1.5 rounded-[4px] bg-accent px-3 text-[12px] font-semibold text-on-accent transition-colors hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-45"
+        >
+          <Save size={13} aria-hidden />
+          {overwrites ? <bdi>{h('presets.update', { name: overwrites.name })}</bdi> : h('presets.save')}
+        </button>
+        {full && <span className="text-[11.5px] text-[#F5B324]">{h('presets.full')}</span>}
+      </form>
+
+      {presets.length === 0 ? (
+        <p className="mt-2 text-[11.5px] text-[#9aa3af]">{h('presets.empty')}</p>
+      ) : (
+        <ul className="mt-2.5 flex flex-wrap gap-1.5">
+          {presets.map((preset) => (
+            <li key={preset.id} className="flex h-[32px] items-center gap-1 rounded-[6px] border border-white/[0.08] bg-[#1a2228] ps-2.5 pe-1">
+              {renamingId === preset.id ? (
+                <form
+                  className="flex items-center gap-1"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    commitRename();
+                  }}
+                >
+                  <input
+                    autoFocus
+                    value={renameDraft}
+                    onChange={(event) => setRenameDraft(event.target.value)}
+                    onKeyDown={(event) => event.key === 'Escape' && setRenamingId(null)}
+                    maxLength={40}
+                    dir="auto"
+                    aria-label={h('presets.rename')}
+                    aria-invalid={renameTaken}
+                    title={renameTaken ? h('presets.nameTaken') : undefined}
+                    className={cn(
+                      'h-[24px] w-[150px] rounded-[4px] border bg-[#11161a] px-2 text-[12px] text-ink focus:outline-none',
+                      renameTaken ? 'border-[#f87171]' : 'border-white/[0.12] focus:border-accent',
+                    )}
+                  />
+                  <button type="submit" disabled={!renameClean || renameTaken} className={cn(iconButton, 'disabled:opacity-40')} aria-label={h('presets.rename')}>
+                    <Check size={13} />
+                  </button>
+                  <button type="button" onClick={() => setRenamingId(null)} className={iconButton} aria-label={h('presets.cancel')}>
+                    <X size={13} />
+                  </button>
+                </form>
+              ) : deletingId === preset.id ? (
+                <>
+                  <bdi dir="auto" className="max-w-[160px] truncate text-[12px] text-ink">{preset.name}</bdi>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      removePreset(preset.id);
+                      setDeletingId(null);
+                    }}
+                    className="ms-1 h-[24px] rounded-[4px] bg-[#b91c1c] px-2 text-[11.5px] font-semibold text-white hover:bg-[#dc2626]"
+                  >
+                    {h('presets.confirmDelete')}
+                  </button>
+                  <button type="button" onClick={() => setDeletingId(null)} className={iconButton} aria-label={h('presets.cancel')}>
+                    <X size={13} />
+                  </button>
+                </>
+              ) : (
+                <>
+                  <bdi dir="auto" className="max-w-[160px] truncate text-[12px] text-ink">{preset.name}</bdi>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDeletingId(null);
+                      setRenamingId(preset.id);
+                      setRenameDraft(preset.name);
+                    }}
+                    className={iconButton}
+                    title={h('presets.rename')}
+                    aria-label={`${h('presets.rename')}: ${preset.name}`}
+                  >
+                    <Pencil size={12} />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRenamingId(null);
+                      setDeletingId(preset.id);
+                    }}
+                    className={iconButton}
+                    title={h('presets.delete')}
+                    aria-label={`${h('presets.delete')}: ${preset.name}`}
+                  >
+                    <Trash2 size={12} />
+                  </button>
+                </>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
   );
 }

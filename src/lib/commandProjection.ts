@@ -38,6 +38,8 @@ export interface CommandRow {
   count?: number;
   subCommands?: string[];
   sequenceStepCount?: number;
+  /** Folder on the Commands page, or undefined. */
+  folder?: string;
 }
 
 interface ProjectionInput {
@@ -78,6 +80,7 @@ export function projectCommands({
       action: 'increase',
       command: primary.commandName,
       name: counter.name,
+      folder: counter.folder || undefined,
       description: counter.name,
       permission: primary.permission,
       cooldownSeconds: primary.cooldownSeconds,
@@ -112,6 +115,7 @@ export function projectCommands({
       group: isAi ? 'ai' : 'replies',
       command: reply.triggers[0] ?? '',
       name: reply.triggers[0] ?? '',
+      folder: reply.folder || undefined,
       description: isAi ? 'AI reply' : 'Prepared reply',
       permission: reply.minimumRank ?? 'everyone',
       cooldownSeconds: reply.cooldownSeconds,
@@ -166,6 +170,7 @@ export function projectCommands({
       group: 'sequences' as const,
       command: triggerLabel,
       name: seq.name,
+      folder: seq.folder || undefined,
       triggerKinds: sequenceTriggerKinds(seq),
       isCalled: calledIds.has(seq.id),
       description: seq.name,

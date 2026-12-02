@@ -48,6 +48,8 @@ interface CounterStoreState {
   addCounter(): void;
   removeCounter(id: string): void;
   updateName(id: string, name: string): void;
+  /** Puts the counter in a Commands page folder (undefined = out of any folder). */
+  setFolder(id: string, folder: string | undefined): void;
   updateCommand(id: string, action: CounterAction, patch: Partial<CounterCommandConfig>): void;
   /** The optional "!set 6000" command. */
   updateSetCommand(id: string, patch: Partial<CounterSetCommandConfig>): void;
@@ -363,6 +365,12 @@ export const useCounterStore = create<CounterStoreState>((set, get) => {
 
     updateName: (id, name) => {
       set((s) => ({ counters: s.counters.map((c) => (c.id === id ? { ...c, name } : c)) }));
+      const counter = get().counters.find((c) => c.id === id);
+      if (counter) persistCounter(counter);
+    },
+
+    setFolder: (id, folder) => {
+      set((s) => ({ counters: s.counters.map((c) => (c.id === id ? { ...c, folder } : c)) }));
       const counter = get().counters.find((c) => c.id === id);
       if (counter) persistCounter(counter);
     },

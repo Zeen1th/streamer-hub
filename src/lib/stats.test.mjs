@@ -18,6 +18,7 @@ import {
   parseStatsSnapshot,
   pickStatsToKeep,
   mergeUsers,
+  sessionForLiveStream,
 } from './stats.ts';
 
 test('bumpUser creates and accumulates a viewer, keyed by lowercase login', () => {
@@ -186,4 +187,28 @@ test('topUsers with no limit lists everyone above zero, ignored accounts never a
   assert.equal(rows.length, 29);
   assert.equal(rows[0].user.login, 'u29');
   assert.equal(rows[28].rank, 29);
+});
+
+test('going live: the clock follows Twitch, numbers stay unless they are from an earlier stream', () => {
+  const min = 60_000;
+  // App opened 3 minutes before going live: keep the numbers, but the stream starts when Twitch says
+  const early = { startedAt: 1000 * min, users: { a: { login: 'a' } }, totals: { messages: 4 } };
+  const kept = sessionForLiveStream(early, 1003 * min);
+  assert.equal(kept.isNewStream, false);
+  assert.equal(kept.session.startedAt, 1003 * min);
+  assert.equal(kept.session.totals.messages, 4);
+  // App opened mid-stream: the clock goes back to the real start
+  assert.equal(sessionForLiveStream({ ...early, startedAt: 1100 * min }, 1003 * min).session.startedAt, 1003 * min);
+  // Numbers from yesterday's stream are dropped
+  const fresh = sessionForLiveStream(early, 2000 * min);
+  assert.equal(fresh.isNewStream, true);
+  assert.deepEqual(fresh.session.users, {});
+  assert.equal(fresh.session.totals.messages, 0);
+});
+
+test('feed ids stay unique once the feed is full', () => {
+  let feed = [];
+  for (let i = 0; i < 80; i++) feed = addFeedEvent(feed, { kind: 'cheer', at: 5, who: 'Sara', detail: '100' }, 60);
+  assert.equal(feed.length, 60);
+  assert.equal(new Set(feed.map((e) => e.id)).size, 60);
 });

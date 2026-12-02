@@ -120,7 +120,8 @@ export const useAutoReplyStore = create<AutoReplyState>((set, get) => ({
       ...rule,
       triggers: rule.triggers?.length ? rule.triggers : legacy.trigger ? [legacy.trigger] : [''],
       responseEnabled: rule.responseEnabled ?? true,
-      matchMode: rule.matchMode ?? 'exact',
+      // Regex was replaced by Anywhere (the old Contains); Contains now means a separate word
+      matchMode: rule.matchMode === 'regex' ? 'anywhere' : rule.matchMode ?? 'exact',
       userCooldownSeconds: rule.userCooldownSeconds ?? 0,
       titleActionEnabled: rule.titleActionEnabled ?? false,
       titleTemplate: rule.titleTemplate ?? '',

@@ -42,3 +42,14 @@ test('the command a viewer used is found, so {input} is only what follows it', (
   // a disabled trigger is not used
   assert.equal(matchedChatCommand([{ ...triggers[0], enabled: false }], '!so @bob'), null);
 });
+
+test('chat trigger Contains needs a separate word; Anywhere does not', () => {
+  const word = { chatCommands: ['brb', 'برب'], matchMode: 'contains' };
+  assert.equal(chatMessageMatchesTrigger(word, 'im going brb rn'), true);
+  assert.equal(chatMessageMatchesTrigger(word, 'يلا برب'), true);
+  assert.equal(chatMessageMatchesTrigger(word, 'brbr'), false);
+  assert.equal(chatMessageMatchesTrigger(word, 'وبرب'), false);
+  assert.equal(matchedChatCommand([{ type: 'twitch_chat', enabled: true, ...word }], 'يلا برب'), 'برب');
+  const anywhere = { chatCommands: ['brb'], matchMode: 'anywhere' };
+  assert.equal(chatMessageMatchesTrigger(anywhere, 'brbr'), true);
+});

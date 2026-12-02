@@ -2,6 +2,7 @@ import { rpc } from '../rpc';
 import { Channels } from '../rpc/contracts';
 import { useConnectionStore } from './connectionStore';
 import { useStatsStore } from './statsStore';
+import { usePerksStore } from './perksStore';
 
 const POLL_MS = 60_000;
 
@@ -14,6 +15,7 @@ async function poll() {
     if (!res.ok) return;
     const startedAt = res.startedAt ? Date.parse(res.startedAt) : undefined;
     useStatsStore.getState().setStreamStatus(res.live ? 'live' : 'offline', Number.isFinite(startedAt) ? startedAt : undefined);
+    usePerksStore.getState().onStreamStatus(!!res.live, Number.isFinite(startedAt) ? startedAt : undefined);
   } catch {
     // network trouble: leave the last known state
   }
@@ -26,7 +28,10 @@ export function startStreamStatusPolling() {
   started = true;
   useConnectionStore.subscribe((state, prev) => {
     if (state.twitchConnected && !prev.twitchConnected) void poll();
-    if (!state.twitchConnected && prev.twitchConnected) useStatsStore.getState().setStreamStatus('unknown');
+    if (!state.twitchConnected && prev.twitchConnected) {
+      useStatsStore.getState().setStreamStatus('unknown');
+      usePerksStore.getState().onStatusUnknown();
+    }
   });
   window.setInterval(() => void poll(), POLL_MS);
   void poll();

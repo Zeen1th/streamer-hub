@@ -47,8 +47,8 @@ export function SettingRow({ icon, title, description, children }: SettingRowPro
     <div className="setting-row flex min-h-[64px] items-center gap-4 rounded-[6px] border border-white/[0.07] bg-[#2a3036] px-4 py-3">
       {icon && <span className="grid size-5 shrink-0 place-items-center text-ink/85" aria-hidden>{icon}</span>}
       <div className="min-w-0 flex-1">
-        <div className="font-sans text-[13.5px] leading-5 text-ink">{title}</div>
-        {description && <div className="mt-0.5 font-sans text-[12px] leading-4 text-muted">{description}</div>}
+        <div dir="auto" className="text-start font-sans text-[13.5px] leading-5 text-ink">{title}</div>
+        {description && <div dir="auto" className="mt-0.5 text-start font-sans text-[12px] leading-4 text-muted">{description}</div>}
       </div>
       {children && <div className="flex shrink-0 items-center gap-2">{children}</div>}
     </div>

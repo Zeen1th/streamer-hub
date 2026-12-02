@@ -106,6 +106,10 @@ public static class Channels
     public const string TwitchModerationUnmod = "twitch/moderation/unmod";
     public const string TwitchModerationVip = "twitch/moderation/vip";
     public const string TwitchModerationUnvip = "twitch/moderation/unvip";
+    public const string TwitchModerationStealVip = "twitch/moderation/steal-vip";
+    public const string TwitchPinMessage = "twitch/pin-message";
+    public const string PerksLoad = "perks/load";
+    public const string PerksSave = "perks/save";
     public const string TwitchModerationClear = "twitch/moderation/clear";
     public const string TwitchModerationDeleteMessage = "twitch/moderation/delete-message";
     public const string TwitchModerationShoutout = "twitch/moderation/shoutout";
@@ -194,6 +198,8 @@ public static class Events
     public const string ChatNotice = "chat/notice";
     public const string TwitchFollow = "twitch/follow";
     public const string TwitchWatchStreak = "twitch/watch-streak";
+    public const string TwitchSub = "twitch/sub";
+    public const string TwitchCheer = "twitch/cheer";
     public const string ObsWebsocketStatusChanged = "obs/websocket-status-changed";
     public const string VotesChanged = "votes/changed";
     public const string AlertsProgress = "alerts/progress";

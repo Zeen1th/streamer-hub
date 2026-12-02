@@ -5,7 +5,9 @@ import type {
   ChatMessage,
   TwitchFollowEvent,
   TwitchGiftEvent,
+  TwitchCheerEvent,
   TwitchRaidEvent,
+  TwitchSubEvent,
   TwitchWatchStreakEvent,
 } from '../rpc/contracts';
 import { rpc } from '../rpc';
@@ -20,6 +22,7 @@ import {
   pickStatsToKeep,
   pruneUsers,
   recordMinute,
+  sessionForLiveStream,
   type FeedEvent,
   type StatsSession,
   type StatsSnapshot,
@@ -61,6 +64,8 @@ interface StatsState {
   recordGift(event: TwitchGiftEvent): void;
   recordRedemption(event: ChannelPointsRedemption): void;
   recordWatchStreak(event: TwitchWatchStreakEvent): void;
+  recordSub(event: TwitchSubEvent): void;
+  recordCheer(event: TwitchCheerEvent): void;
   /** A viewer made a clip with the clip command. Returns how many clips they have made in total (all time). */
   recordClip(clip: { login: string; name?: string; url: string }): number;
   recordDuel(result: { winner: string; loser: string; kind: 'win' | 'no_winner' }): void;
@@ -225,9 +230,7 @@ export const useStatsStore = create<StatsState>((set, get) => {
         return;
       }
       const start = startedAt && startedAt > 0 ? startedAt : s.session.startedAt;
-      // The saved numbers belong to an earlier stream when it began before this one did
-      const isNewStream = s.session.startedAt < start - 5 * 60_000;
-      const session = isNewStream ? { ...freshSession(start) } : { ...s.session, startedAt: Math.min(s.session.startedAt, start) };
+      const { session } = sessionForLiveStream(s.session, start);
       set({ streamLive: 'live', session, rev: s.rev + 1 });
       scheduleSave(get);
     },
@@ -282,6 +285,22 @@ export const useStatsStore = create<StatsState>((set, get) => {
         { redemptions: 1 },
         { kind: 'redeem', at: Date.now(), who: event.userName || event.userLogin, detail: event.rewardTitle },
       );
+    },
+
+    recordSub: (event) => {
+      if (get().streamLive === 'offline') return;
+      const who = event.userName || event.userLogin;
+      if (event.months > 1) {
+        apply('', undefined, {}, {}, { kind: 'resub', at: Date.now(), who, detail: String(event.months) });
+      } else {
+        apply('', undefined, {}, {}, { kind: 'sub', at: Date.now(), who, detail: event.isPrime ? 'prime' : event.tier });
+      }
+    },
+
+    recordCheer: (event) => {
+      if (get().streamLive === 'offline') return;
+      if (event.bits <= 0) return;
+      apply('', undefined, {}, {}, { kind: 'cheer', at: Date.now(), who: event.anonymous ? 'Anonymous' : event.userName || event.userLogin, detail: String(event.bits) });
     },
 
     recordWatchStreak: (event) => {
@@ -418,3 +437,5 @@ rpc.on(Events.TwitchRaid, (event) => useStatsStore.getState().recordRaid(event))
 rpc.on(Events.TwitchChannelPointsRedeemed, (event) => useStatsStore.getState().recordRedemption(event));
 rpc.on(Events.TwitchGift, (event) => useStatsStore.getState().recordGift(event));
 rpc.on(Events.TwitchWatchStreak, (event) => useStatsStore.getState().recordWatchStreak(event));
+rpc.on(Events.TwitchSub, (event) => useStatsStore.getState().recordSub(event));
+rpc.on(Events.TwitchCheer, (event) => useStatsStore.getState().recordCheer(event));

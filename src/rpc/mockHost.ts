@@ -154,6 +154,9 @@ export class MockHost {
   private activeProfileId = '';
   private starterSeeded = false;
 
+  /** The host copy of the stream perks (perks/save). */
+  perksJson: string | null = null;
+
   constructor(options: { twitchConnected?: boolean } = {}) {
     this.counters = this.loadCounters();
     this.autoReplies = this.loadAutoReplies();
@@ -447,6 +450,30 @@ export class MockHost {
       }
       case Channels.TwitchModerationTimeout: {
         this.respond(request, { ok: true });
+        break;
+      }
+      case Channels.TwitchModerationStealVip: {
+        const steal = request.payload as { thief?: string; target?: string } | undefined;
+        const thief = (steal?.thief ?? '').replace(/^@+/, '').toLowerCase();
+        const target = (steal?.target ?? '').replace(/^@+/, '').toLowerCase();
+        // Mock: viewers whose name starts with "vip" are VIPs
+        if (!thief || !target) this.respond(request, { ok: false, error: 'EMPTY_TARGET' });
+        else if (thief === target) this.respond(request, { ok: false, error: 'SAME_USER' });
+        else if (!target.startsWith('vip')) this.respond(request, { ok: false, error: 'TARGET_NOT_VIP' });
+        else this.respond(request, { ok: true, error: null, thiefLostMod: thief.startsWith('mod') });
+        break;
+      }
+      case Channels.TwitchPinMessage: {
+        this.respond(request, { ok: true, error: null });
+        break;
+      }
+      case Channels.PerksLoad: {
+        this.respond(request, { json: this.perksJson });
+        break;
+      }
+      case Channels.PerksSave: {
+        this.perksJson = (request.payload as { json?: string } | undefined)?.json ?? null;
+        this.respond(request, { ok: true, error: null });
         break;
       }
       case Channels.TwitchModerationSmartTimeout: {

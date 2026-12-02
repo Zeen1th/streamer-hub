@@ -166,3 +166,70 @@ export function availableWidgets(items: readonly LayoutItem[]): WidgetMeta[] {
   const used = new Set(items.map((i) => i.id));
   return WIDGETS.filter((w) => !used.has(w.id));
 }
+
+/** A layout the streamer saved under their own name, next to the built-in presets. */
+export interface CustomLayoutPreset {
+  id: string;
+  name: string;
+  items: LayoutItem[];
+}
+
+export const MAX_CUSTOM_PRESETS = 12;
+export const MAX_PRESET_NAME = 32;
+
+export function cleanPresetName(raw: unknown): string {
+  return typeof raw === 'string' ? raw.replace(/\s+/g, ' ').trim().slice(0, MAX_PRESET_NAME).trim() : '';
+}
+
+/** Cleans stored custom presets: drops nameless or broken ones and duplicate ids. */
+export function normalizeCustomPresets(raw: unknown): CustomLayoutPreset[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: CustomLayoutPreset[] = [];
+  for (const entry of raw) {
+    if (!entry || typeof entry !== 'object') continue;
+    const { id, name, items } = entry as { id?: unknown; name?: unknown; items?: unknown };
+    const clean = cleanPresetName(name);
+    if (typeof id !== 'string' || !id || seen.has(id) || !clean || !Array.isArray(items)) continue;
+    seen.add(id);
+    out.push({ id, name: clean, items: normalizeLayout(items) });
+    if (out.length >= MAX_CUSTOM_PRESETS) break;
+  }
+  return out;
+}
+
+/**
+ * Saves `items` as a preset. A name already used (any case) overwrites that preset instead of adding a twin.
+ * Returns the list unchanged when the name is empty or the list is full.
+ */
+export function saveCustomPreset(
+  presets: readonly CustomLayoutPreset[],
+  name: string,
+  items: readonly LayoutItem[],
+  newId: string,
+): CustomLayoutPreset[] {
+  const clean = cleanPresetName(name);
+  if (!clean) return [...presets];
+  const copy = normalizeLayout(items.map(cloneItem));
+  const existing = presets.find((p) => p.name.toLocaleLowerCase() === clean.toLocaleLowerCase());
+  if (existing) return presets.map((p) => (p.id === existing.id ? { ...p, name: clean, items: copy } : p));
+  if (presets.length >= MAX_CUSTOM_PRESETS) return [...presets];
+  return [...presets, { id: newId, name: clean, items: copy }];
+}
+
+export function renameCustomPreset(presets: readonly CustomLayoutPreset[], id: string, name: string): CustomLayoutPreset[] {
+  const clean = cleanPresetName(name);
+  if (!clean) return [...presets];
+  // Two presets with one name would be impossible to tell apart
+  if (presets.some((p) => p.id !== id && p.name.toLocaleLowerCase() === clean.toLocaleLowerCase())) return [...presets];
+  return presets.map((p) => (p.id === id ? { ...p, name: clean } : p));
+}
+
+export function removeCustomPreset(presets: readonly CustomLayoutPreset[], id: string): CustomLayoutPreset[] {
+  return presets.filter((p) => p.id !== id);
+}
+
+/** Same widgets, order and widths (widget settings such as the selected tab do not count). */
+export function sameLayout(a: readonly LayoutItem[], b: readonly LayoutItem[]): boolean {
+  return a.length === b.length && a.every((item, i) => item.id === b[i].id && item.size === b[i].size);
+}

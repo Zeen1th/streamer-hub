@@ -2,7 +2,7 @@ import { DEFAULT_PROTECTED_MESSAGES } from '../../lib/duelGameManager';
 import { shieldKey } from '../../lib/shield';
 import { FeatureDemoButton } from '../ui/FeatureDemoButton';
 import { triggerChatCommands } from '../../lib/triggerCommands';
-import { DEFAULT_CLIP_ANNOUNCE_MESSAGE, DEFAULT_CLIP_FAIL_MESSAGE, MAX_MODERATION_TARGETS, replaceSequenceTokens } from '../../lib/sequenceRunner';
+import { DEFAULT_CLIP_ANNOUNCE_MESSAGE, DEFAULT_CLIP_FAIL_MESSAGE, MAX_MODERATION_TARGETS, replaceSequenceTokens, DEFAULT_STEAL_VIP_MESSAGE, DEFAULT_STEAL_VIP_NOT_VIP_MESSAGE } from '../../lib/sequenceRunner';
 import { MAIN_IMAGE_SLOT, imageOverlayUrl, imageSlotOf, nextImageSlot } from '../../lib/imageSlots';
 import { attachedGameIndex } from '../../lib/stepGroups';
 import { groupSubActions, type SubActionGroup } from '../../lib/subActionCatalog';
@@ -440,13 +440,14 @@ function EditTriggerModal({ trigger, availableRewards, lang, onSave, onDelete, o
                 <label className="font-sans text-[12px] font-medium text-zinc-300">
                   {t(lang, 'sequence.matchMode')}
                 </label>
-                <SegmentedControl<'startsWith' | 'exact' | 'contains'>
+                <SegmentedControl<'startsWith' | 'exact' | 'contains' | 'anywhere'>
                   value={matchMode}
                   onChange={setMatchMode}
                   options={[
                     { value: 'startsWith', label: t(lang, 'sequence.matchStartsWith') },
                     { value: 'exact', label: t(lang, 'sequence.matchExact') },
                     { value: 'contains', label: t(lang, 'sequence.matchContains') },
+                    { value: 'anywhere', label: t(lang, 'sequence.matchAnywhere') },
                   ]}
                 />
               </div>
@@ -983,6 +984,9 @@ function EditSubActionModal({ step, index, previousSteps, allSequences, currentS
   const [durationSeconds, setDurationSeconds] = useState(step.durationSeconds ?? 60);
   const [maxTargets, setMaxTargets] = useState(step.moderationMaxTargets ?? 1);
   const [reason, setReason] = useState(step.reason ?? '');
+  const [vipStreams, setVipStreams] = useState(step.vipStreams ?? 0);
+  const [stealVipMessage, setStealVipMessage] = useState(step.stealVipMessage ?? DEFAULT_STEAL_VIP_MESSAGE[lang]);
+  const [stealVipNotVipMessage, setStealVipNotVipMessage] = useState(step.stealVipNotVipMessage ?? DEFAULT_STEAL_VIP_NOT_VIP_MESSAGE[lang]);
 
   // Sound state
   const [soundPath, setSoundPath] = useState(step.soundPath ?? '');
@@ -1270,6 +1274,9 @@ function EditSubActionModal({ step, index, previousSteps, allSequences, currentS
           durationSeconds: Math.max(1, Number(durationSeconds) || 60),
           moderationMaxTargets: moderationAction === 'smart_timeout' || moderationAction === 'timeout' ? maxTargets : undefined,
           reason: reason.trim(),
+          vipStreams: moderationAction === 'vip' || moderationAction === 'steal_vip' ? vipStreams : undefined,
+          stealVipMessage: moderationAction === 'steal_vip' ? stealVipMessage.trim() : undefined,
+          stealVipNotVipMessage: moderationAction === 'steal_vip' ? stealVipNotVipMessage.trim() : undefined,
         });
         break;
       case 'sound':
@@ -1554,6 +1561,7 @@ function EditSubActionModal({ step, index, previousSteps, allSequences, currentS
                   <option value="unmod">{t(lang, 'sequence.actionUnmod')}</option>
                   <option value="vip">{t(lang, 'sequence.actionVip')}</option>
                   <option value="unvip">{t(lang, 'sequence.actionUnvip')}</option>
+                  <option value="steal_vip">{t(lang, 'sequence.actionStealVip')}</option>
                   {moderationAction === 'clear_chat' && <option value="clear_chat">{t(lang, 'sequence.actionClearChat')}</option>}
                 </select>
               </div>
@@ -1561,7 +1569,7 @@ function EditSubActionModal({ step, index, previousSteps, allSequences, currentS
               {moderationAction !== 'clear_chat' && (
                 <div className="flex flex-col gap-1.5">
                   <label className="font-sans text-[12px] font-medium text-zinc-300">
-                    {t(lang, 'sequence.targetUser')}
+                    {moderationAction === 'steal_vip' ? t(lang, 'sequence.stealTarget') : t(lang, 'sequence.targetUser')}
                   </label>
                   <Input
                     value={targetUser}
@@ -1582,6 +1590,51 @@ function EditSubActionModal({ step, index, previousSteps, allSequences, currentS
                       </button>
                     ))}
                   </div>
+                </div>
+              )}
+
+              {moderationAction === 'steal_vip' && (
+                <div className="flex items-start gap-2 rounded border border-violet-400/30 bg-violet-500/10 p-2.5 text-[11.5px] leading-relaxed text-violet-200">
+                  <Crown size={14} className="mt-0.5 shrink-0 text-violet-300" aria-hidden />
+                  <span>{t(lang, 'sequence.stealVipHint')}</span>
+                </div>
+              )}
+
+              {(moderationAction === 'vip' || moderationAction === 'steal_vip') && (
+                <div className="flex flex-col gap-2 rounded-md border border-white/[0.08] bg-[#11131a] p-3">
+                  <div className="flex items-center justify-between gap-3">
+                    <label htmlFor={`vip-streams-${step.id}`} className="font-sans text-[12px] font-medium text-zinc-300">
+                      {t(lang, 'sequence.vipStreams')}
+                    </label>
+                    <select
+                      id={`vip-streams-${step.id}`}
+                      value={vipStreams}
+                      onChange={(e) => setVipStreams(Number(e.target.value))}
+                      className="h-8 shrink-0 rounded-md border border-white/[0.1] bg-[#0d0f14] px-2 text-[12px] text-ink outline-none focus:border-accent/60"
+                    >
+                      <option value={0}>{t(lang, 'sequence.vipStreamsForever')}</option>
+                      {[1, 2, 3, 4, 5, 7, 10, 15, 20, 30].map((n) => (
+                        <option key={n} value={n}>
+                          {n === 1 ? t(lang, 'sequence.vipStreamsOne') : t(lang, 'sequence.vipStreamsN', { n: String(n) })}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  {vipStreams > 0 && <p className="text-[11px] text-muted">{t(lang, 'sequence.vipStreamsHint')}</p>}
+                </div>
+              )}
+
+              {moderationAction === 'steal_vip' && (
+                <div className="flex flex-col gap-3">
+                  <div className="flex flex-col gap-1.5">
+                    <label className="font-sans text-[12px] font-medium text-zinc-300">{t(lang, 'sequence.stealVipMessage')}</label>
+                    <Input value={stealVipMessage} onChange={(e) => setStealVipMessage(e.target.value)} dir="auto" className="h-9 text-[12.5px]" />
+                  </div>
+                  <div className="flex flex-col gap-1.5">
+                    <label className="font-sans text-[12px] font-medium text-zinc-300">{t(lang, 'sequence.stealVipNotVipMessage')}</label>
+                    <Input value={stealVipNotVipMessage} onChange={(e) => setStealVipNotVipMessage(e.target.value)} dir="auto" className="h-9 text-[12.5px]" />
+                  </div>
+                  <p className="text-[11px] text-muted">{t(lang, 'sequence.stealTokens')}</p>
                 </div>
               )}
 
@@ -1622,7 +1675,7 @@ function EditSubActionModal({ step, index, previousSteps, allSequences, currentS
                 </div>
               )}
 
-              {moderationAction !== 'clear_chat' && (
+              {moderationAction !== 'clear_chat' && moderationAction !== 'steal_vip' && (
                 <div className="flex flex-col gap-1.5">
                   <label className="font-sans text-[12px] font-medium text-zinc-300">
                     {t(lang, 'sequence.modReason')}
@@ -3770,6 +3823,8 @@ export function SequenceStudioView({ sequence, onBack, lang }: SequenceStudioVie
         if (action === 'timeout') return `${lang === 'ar' ? 'تويتش: إسكات' : 'Twitch: Timeout'} "${target}" (${st.durationSeconds ?? 60}s)`;
         if (action === 'ban') return `${lang === 'ar' ? 'تويتش: حظر' : 'Twitch: Ban'} "${target}"`;
         if (action === 'clear_chat') return lang === 'ar' ? 'تويتش: مسح الشات' : 'Twitch: Clear Chat';
+        if (action === 'steal_vip') return `${lang === 'ar' ? 'تويتش: سرقة VIP من' : 'Twitch: Steal VIP from'} "${target}"${st.vipStreams ? ` (${st.vipStreams} ${lang === 'ar' ? 'بثوث' : 'streams'})` : ''}`;
+        if (action === 'vip' && st.vipStreams) return `${lang === 'ar' ? 'تويتش: VIP لـ' : 'Twitch: VIP for'} "${target}" (${st.vipStreams} ${lang === 'ar' ? 'بثوث' : 'streams'})`;
         return `${lang === 'ar' ? 'تويتش: إجراء إشراف' : 'Twitch: Moderation'} (${action}) -> "${target}"`;
       }
       case 'sound': {

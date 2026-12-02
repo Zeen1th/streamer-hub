@@ -29,6 +29,7 @@ import { useToolStore } from './store/toolStore';
 import { useUpdateStore } from './store/updateStore';
 import { useStatsStore } from './store/statsStore';
 import { startStreamStatusPolling } from './store/streamStatus';
+import { usePerksStore } from './store/perksStore';
 import { useTourStore } from './store/tourStore';
 import { GuidedTour } from './components/tour/GuidedTour';
 import { useChatterStore } from './store/chatterStore';
@@ -161,7 +162,10 @@ export default function App() {
   }, []);
 
   useEffect(() => { void useUpdateStore.getState().check(); }, []);
-  useEffect(() => { startStreamStatusPolling(); }, []);
+  useEffect(() => {
+    // The host copy first, so the first poll counts streams against the saved timed VIPs
+    void usePerksStore.getState().loadFromHost().finally(startStreamStatusPolling);
+  }, []);
   // Once the language is known (first run: once it is picked) a streamer with no commands gets the Starter profile, built in that language
   useEffect(() => { if (language) void useProfileStore.getState().ensureStarter(); }, [language]);
 
@@ -225,6 +229,7 @@ export default function App() {
         isSubscriber: message.isSubscriber,
       });
       useStatsStore.getState().recordMessage(message);
+      usePerksStore.getState().onChatMessage(message);
       useLogStore.getState().addLocal({ kind: 'chat', message: message.message, username: message.username });
       useCounterStore.getState().handleChatMessage(message);
       useAutoReplyStore.getState().handleChatMessage(message);

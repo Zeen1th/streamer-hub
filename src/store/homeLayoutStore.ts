@@ -8,6 +8,11 @@ import {
   removeWidget,
   resizeWidget,
   setWidgetConfig,
+  normalizeCustomPresets,
+  saveCustomPreset,
+  renameCustomPreset,
+  removeCustomPreset,
+  type CustomLayoutPreset,
   type LayoutItem,
   type WidgetId,
   type WidgetSize,
@@ -15,6 +20,7 @@ import {
 
 const LAYOUT_KEY = 'streamer-hub-home-layout-v2';
 const CHECKLIST_KEY = 'streamer-hub-home-checklist-v1';
+const PRESETS_KEY = 'streamer-hub-home-presets-v1';
 
 export interface ChecklistItem {
   id: string;
@@ -25,6 +31,11 @@ export interface ChecklistItem {
 interface HomeLayoutState {
   items: LayoutItem[];
   checklist: ChecklistItem[];
+  /** Layouts the streamer saved by name. */
+  presets: CustomLayoutPreset[];
+  savePreset(name: string): void;
+  renamePreset(id: string, name: string): void;
+  removePreset(id: string): void;
   add(id: WidgetId): void;
   remove(id: WidgetId): void;
   resize(id: WidgetId, size: WidgetSize): void;
@@ -75,6 +86,10 @@ export const useHomeLayoutStore = create<HomeLayoutState>((set, get) => {
     set({ items });
     write(LAYOUT_KEY, items);
   };
+  const commitPresets = (presets: CustomLayoutPreset[]) => {
+    set({ presets });
+    write(PRESETS_KEY, presets);
+  };
   const commitChecklist = (checklist: ChecklistItem[]) => {
     set({ checklist });
     write(CHECKLIST_KEY, checklist);
@@ -83,6 +98,10 @@ export const useHomeLayoutStore = create<HomeLayoutState>((set, get) => {
   return {
     items: read(LAYOUT_KEY, normalizeLayout(DEFAULT_LAYOUT), normalizeLayout),
     checklist: read(CHECKLIST_KEY, DEFAULT_CHECKLIST, parseChecklist),
+    presets: read(PRESETS_KEY, [], normalizeCustomPresets),
+    savePreset: (name) => commitPresets(saveCustomPreset(get().presets, name, get().items, crypto.randomUUID())),
+    renamePreset: (id, name) => commitPresets(renameCustomPreset(get().presets, id, name)),
+    removePreset: (id) => commitPresets(removeCustomPreset(get().presets, id)),
     add: (id) => commit(addWidget(get().items, id)),
     remove: (id) => commit(removeWidget(get().items, id)),
     resize: (id, size) => commit(resizeWidget(get().items, id, size)),

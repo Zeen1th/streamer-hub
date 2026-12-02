@@ -53,6 +53,7 @@ import { useAutoReplyStore } from '../../../store/autoReplyStore';
 import { ResetCard } from './ResetCard';
 import { DevLuckStatus } from './DevLuckStatus';
 import { LeadModRestoreCard } from './LeadModRestoreCard';
+import { StreamPerksSettings } from './StreamPerksSettings';
 import { KeybindSettings } from './KeybindSettings';
 import { ObsSettings } from './ObsSettings';
 
@@ -631,6 +632,7 @@ export function SettingsView() {
             )}
           </SettingGroup>
           <LeadModRestoreCard />
+          <StreamPerksSettings />
           <h2 className="mb-3 pt-2 font-sans text-[13.5px] font-semibold text-ink">{t(lang, 'settings.groupObs')}</h2>
           <ObsSettings />
         </section>

@@ -11,6 +11,8 @@ public interface ITwitchClient : IAsyncDisposable
     event Action<ChatClear>? ChatCleared;
     event Action<TwitchRaidEvent>? RaidReceived;
     event Action<TwitchWatchStreakEvent>? WatchStreakReceived;
+    event Action<TwitchSubEvent>? SubReceived;
+    event Action<TwitchCheerEvent>? CheerReceived;
     event Action<TwitchGiftEvent>? GiftReceived;
     event Action<TwitchState>? StateChanged;
     event Action<TwitchInfo>? Info;
@@ -37,6 +39,8 @@ public interface ITwitchClient : IAsyncDisposable
     Task<(bool Ok, string? Error)> UnmodUserAsync(string targetUsernameOrId, CancellationToken cancellationToken = default);
     Task<(bool Ok, string? Error)> VipUserAsync(string targetUsernameOrId, CancellationToken cancellationToken = default);
     Task<(bool Ok, string? Error)> UnvipUserAsync(string targetUsernameOrId, CancellationToken cancellationToken = default);
+    Task<(bool Ok, bool IsVip, string? Error)> CheckIsVipAsync(string targetUsernameOrId, CancellationToken cancellationToken = default);
+    Task<(bool Ok, string? Error)> PinChatMessageAsync(string messageId, int? durationSeconds = null, CancellationToken cancellationToken = default);
     Task<(bool Ok, string? Error)> ClearChatAsync(CancellationToken cancellationToken = default);
     Task<(bool Ok, string? Error)> DeleteChatMessageAsync(string messageId, CancellationToken cancellationToken = default);
     Task<(bool Ok, string? Error)> SendShoutoutAsync(string targetUsernameOrId, CancellationToken cancellationToken = default);

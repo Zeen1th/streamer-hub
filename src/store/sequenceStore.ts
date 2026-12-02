@@ -44,6 +44,7 @@ import { isShielded, protectedUserMessage } from '../lib/shield';
 import { shouldFireTimer, TIMER_DEFAULT_INTERVAL_MINUTES, TIMER_DEFAULT_MIN_CHAT_MESSAGES } from '../lib/sequenceTimers';
 import { insertIndexForIf, moveStepBlock, reorderStepBlock } from '../lib/stepGroups';
 import { useChatterStore } from './chatterStore';
+import { usePerksStore } from './perksStore';
 import { matchedChatCommand } from '../lib/triggerCommands';
 import { duelGameManager } from '../lib/duelGameManager';
 import { DEFAULT_OPTION_COLORS } from '../lib/voteRules';
@@ -951,7 +952,9 @@ export const useSequenceStore = create<SequenceState>((set, get) => ({
           await runNested(match.id, childCtx);
         },
         runSequence: runNested,
+        // The first chatter of the stream is shielded from every timeout/ban step until the stream ends
         isModerationProtected: (step, target) =>
+          usePerksStore.getState().isShielded(target) ||
           isShielded(
             target,
             {
@@ -965,6 +968,19 @@ export const useSequenceStore = create<SequenceState>((set, get) => ({
             },
             useChatterStore.getState().findKnownChatter(target),
           ),
+        stealVip: async (thief, target) => {
+          try {
+            const res = await rpc.invoke(Channels.TwitchModerationStealVip, { thief, target }, 20_000);
+            return { ok: Boolean(res?.ok), error: res?.error ?? undefined, thiefLostMod: !!res?.thiefLostMod };
+          } catch (err) {
+            return { ok: false, error: err instanceof Error ? err.message : 'RPC_FAILED' };
+          }
+        },
+        onTimedVipGranted: (login, streams) => {
+          const known = useChatterStore.getState().findKnownChatter(login);
+          usePerksStore.getState().grantVip(login, known?.displayName || login, streams);
+        },
+        onVipRemoved: (login) => usePerksStore.getState().forgetVip(login),
         executeModerationAction: async (action, target, durationSeconds, reason) => {
           switch (action) {
             case 'smart_timeout': {
@@ -1110,6 +1126,10 @@ export const useSequenceStore = create<SequenceState>((set, get) => ({
               size: step.clipSize,
               showCaption: step.clipShowCaption,
               caption: step.clipCaption,
+              captionPlacement: step.clipCaptionPlacement,
+              captionBackground: step.clipCaptionBackground,
+              captionColor: step.clipCaptionColor,
+              captionOpacity: step.clipCaptionOpacity,
             }, 20_000);
             if (res?.ok && clipSkipRule(step).who !== 'off') {
               playingClip = { requesterLogin: ctx.userLogin, until: Date.now() + (res.durationSeconds ?? 60) * 1000 + 2000 };
@@ -1172,6 +1192,7 @@ export const useSequenceStore = create<SequenceState>((set, get) => ({
             // Challenging the streamer is what the Streamer 1v1 step is for; viewer duels never include them
             allowBroadcaster: isStreamerDuel,
             isProtected: (user) =>
+              usePerksStore.getState().isShielded(user) ||
               isShielded(
                 user,
                 {

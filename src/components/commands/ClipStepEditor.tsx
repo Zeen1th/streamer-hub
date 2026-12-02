@@ -17,6 +17,15 @@ import { SegmentedControl } from '../ui/SegmentedControl';
 import { Slider } from '../ui/Slider';
 import { Switch } from '../ui/Switch';
 import { DEFAULT_CLIP_SKIP_COMMAND, DEFAULT_CLIP_SKIP_WHO, type ClipSkipWho } from '../../lib/clipSkip';
+import {
+  DEFAULT_CLIP_CAPTION_COLOR,
+  clipCaptionBackgroundCss,
+  clipCaptionTextShadow,
+  isOverlayPlacement,
+  resolveClipCaptionLook,
+  type ClipCaptionBackground,
+  type ClipCaptionPlacement,
+} from '../../lib/clipCaption';
 
 const SKIP_WHO: ClipSkipWho[] = ['requester_mods', 'mods', 'everyone', 'off'];
 
@@ -33,6 +42,10 @@ export interface ClipSettings {
   size: number;
   showCaption: boolean;
   caption: string;
+  captionPlacement: ClipCaptionPlacement;
+  captionBackground: ClipCaptionBackground;
+  captionColor: string;
+  captionOpacity: number;
   waitForEnd: boolean;
   skipCommand: string;
   skipWho: ClipSkipWho;
@@ -53,6 +66,10 @@ export function clipSettingsFromStep(step: SequenceStep): ClipSettings {
     size: step.clipSize ?? 50,
     showCaption: step.clipShowCaption ?? true,
     caption: step.clipCaption ?? CLIP_DEFAULT_CAPTION,
+    captionPlacement: step.clipCaptionPlacement ?? 'below',
+    captionBackground: step.clipCaptionBackground ?? 'accent',
+    captionColor: step.clipCaptionColor ?? DEFAULT_CLIP_CAPTION_COLOR,
+    captionOpacity: step.clipCaptionOpacity ?? 85,
     waitForEnd: step.clipWaitForEnd ?? false,
     skipCommand: step.clipSkipCommand ?? DEFAULT_CLIP_SKIP_COMMAND,
     skipWho: step.clipSkipWho ?? DEFAULT_CLIP_SKIP_WHO,
@@ -72,6 +89,10 @@ export function clipSettingsToStep(clip: ClipSettings): Partial<SequenceStep> {
     clipSize: clip.size,
     clipShowCaption: clip.showCaption,
     clipCaption: clip.caption.trim(),
+    clipCaptionPlacement: clip.captionPlacement,
+    clipCaptionBackground: clip.captionBackground,
+    clipCaptionColor: clip.captionColor,
+    clipCaptionOpacity: clip.captionOpacity,
     clipWaitForEnd: clip.waitForEnd,
     clipSkipCommand: clip.skipCommand.trim() || DEFAULT_CLIP_SKIP_COMMAND,
     clipSkipWho: clip.skipWho,
@@ -100,7 +121,21 @@ const TEXT = {
     position: 'Position',
     animation: 'Animation',
     size: 'Size on screen',
-    caption: 'Show a caption under the clip',
+    caption: 'Show the name line with the clip',
+    captionWhere: 'Where the name shows',
+    'cap-below': 'Below the clip',
+    'cap-above': 'Above the clip',
+    'cap-overlay-bottom': 'On the clip, bottom',
+    'cap-overlay-top': 'On the clip, top',
+    captionBehind: 'Behind the text',
+    'bg-accent': 'Purple',
+    'bg-dark': 'Dark',
+    'bg-color': 'My color',
+    'bg-none': 'Transparent',
+    captionColor: 'Color',
+    captionOpacity: 'Solid',
+    preview: 'Preview',
+    fullscreenNote: 'Fullscreen clips have no room outside, so the name goes on the clip.',
     captionText: 'Caption',
     captionTokens: 'The caption can use {channel}, {clip_title} and {clip_creator}.',
     waitForEnd: 'Wait for the clip to finish before the next sub-action',
@@ -158,7 +193,21 @@ const TEXT = {
     position: 'المكان',
     animation: 'حركة الظهور',
     size: 'الحجم على الشاشة',
-    caption: 'إظهار عنوان تحت المقطع',
+    caption: 'إظهار سطر الاسم مع المقطع',
+    captionWhere: 'مكان الاسم',
+    'cap-below': 'تحت المقطع',
+    'cap-above': 'فوق المقطع',
+    'cap-overlay-bottom': 'على المقطع، أسفل',
+    'cap-overlay-top': 'على المقطع، أعلى',
+    captionBehind: 'خلف النص',
+    'bg-accent': 'بنفسجي',
+    'bg-dark': 'داكن',
+    'bg-color': 'لون أختاره',
+    'bg-none': 'شفاف',
+    captionColor: 'اللون',
+    captionOpacity: 'الكثافة',
+    preview: 'معاينة',
+    fullscreenNote: 'في ملء الشاشة لا توجد مساحة خارج المقطع، فيظهر الاسم على المقطع.',
     captionText: 'العنوان',
     captionTokens: 'يمكن استخدام {channel} و {clip_title} و {clip_creator} في العنوان.',
     waitForEnd: 'انتظر حتى ينتهي المقطع قبل الإجراء التالي',
@@ -255,6 +304,10 @@ export function ClipStepEditor({ lang, value, onChange }: ClipStepEditorProps) {
         size: value.size,
         showCaption: value.showCaption,
         caption: value.caption.trim(),
+        captionPlacement: value.captionPlacement,
+        captionBackground: value.captionBackground,
+        captionColor: value.captionColor,
+        captionOpacity: value.captionOpacity,
       });
       if (res?.ok) {
         setTestMessage({ ok: true, text: `${tx.playing}: ${res.title ?? ''} (${Math.round(res.durationSeconds)}s)` });
@@ -433,6 +486,7 @@ export function ClipStepEditor({ lang, value, onChange }: ClipStepEditorProps) {
               ))}
             </div>
             <p className="text-[11px] text-muted">{tx.captionTokens}</p>
+            <CaptionLookFields lang={lang} value={value} onChange={onChange} />
           </>
         )}
       </div>
@@ -775,6 +829,106 @@ export function ClipCreateEditor({ lang, value, onChange }: ClipCreateEditorProp
             )}
           </p>
         )}
+      </div>
+    </div>
+  );
+}
+
+const CAPTION_PLACEMENTS: ClipCaptionPlacement[] = ['below', 'above', 'overlay-bottom', 'overlay-top'];
+const CAPTION_BACKGROUNDS: ClipCaptionBackground[] = ['accent', 'dark', 'color', 'none'];
+
+/** Where the name line sits around the clip and what is behind it, with a small live preview. */
+function CaptionLookFields({ lang, value, onChange }: ClipStepEditorProps) {
+  const tx = TEXT[lang];
+  const fullscreen = value.position === 'fullscreen';
+  const look = resolveClipCaptionLook(
+    { placement: value.captionPlacement, background: value.captionBackground, color: value.captionColor, opacity: value.captionOpacity },
+    fullscreen,
+  );
+  const onPicture = isOverlayPlacement(look.placement);
+  const sample = (value.caption || CLIP_DEFAULT_CAPTION)
+    .replace(/\{channel\}/gi, 'Streamer')
+    .replace(/\{clip_title\}/gi, 'Clip')
+    .replace(/\{clip_creator\}/gi, 'Viewer');
+  const band = (
+    <div
+      dir="auto"
+      className="truncate px-2 py-1 text-center font-sans text-[11px] font-semibold text-white"
+      style={{ background: clipCaptionBackgroundCss(look), textShadow: clipCaptionTextShadow(look), unicodeBidi: 'plaintext' }}
+    >
+      {sample}
+    </div>
+  );
+
+  return (
+    <div className="mt-1 grid gap-3 border-t border-white/[0.06] pt-3 sm:grid-cols-[minmax(0,1fr)_168px]">
+      <div className="flex min-w-0 flex-col gap-3">
+        <div className="flex flex-col gap-1.5">
+          <span className="text-[11px] text-muted">{tx.captionWhere}</span>
+          <div className="grid grid-cols-2 gap-1.5" role="radiogroup" aria-label={tx.captionWhere}>
+            {CAPTION_PLACEMENTS.map((p) => (
+              <button
+                key={p}
+                type="button"
+                role="radio"
+                aria-checked={value.captionPlacement === p}
+                onClick={() => onChange({ captionPlacement: p })}
+                className={`h-8 rounded-[4px] border px-2 text-[12px] transition-colors ${
+                  value.captionPlacement === p
+                    ? 'border-accent/60 bg-accent/15 font-semibold text-ink'
+                    : 'border-white/10 bg-white/[0.03] text-muted hover:bg-white/[0.06] hover:text-ink'
+                }`}
+              >
+                {tx[`cap-${p}` as const]}
+              </button>
+            ))}
+          </div>
+          {fullscreen && !value.captionPlacement.startsWith('overlay') && <p className="text-[11px] text-muted">{tx.fullscreenNote}</p>}
+        </div>
+        <div className="flex flex-col gap-1.5">
+          <span className="text-[11px] text-muted">{tx.captionBehind}</span>
+          <SegmentedControl<ClipCaptionBackground>
+            value={value.captionBackground}
+            onChange={(captionBackground) => onChange({ captionBackground })}
+            options={CAPTION_BACKGROUNDS.map((b) => ({ value: b, label: tx[`bg-${b}` as const] }))}
+          />
+        </div>
+        {(value.captionBackground === 'dark' || value.captionBackground === 'color') && (
+          <div className="flex items-center gap-3">
+            {value.captionBackground === 'color' && (
+              <label className="flex shrink-0 items-center gap-2 text-[11px] text-muted">
+                {tx.captionColor}
+                <input
+                  type="color"
+                  value={look.color}
+                  onChange={(e) => onChange({ captionColor: e.target.value })}
+                  className="h-7 w-10 cursor-pointer rounded border border-white/15 bg-transparent p-0.5"
+                  aria-label={tx.captionColor}
+                />
+              </label>
+            )}
+            <span className="shrink-0 text-[11px] text-muted">{tx.captionOpacity}</span>
+            <div className="min-w-0 flex-1">
+              <Slider value={value.captionOpacity} min={10} max={100} step={5} onChange={(captionOpacity) => onChange({ captionOpacity })} ariaLabel={tx.captionOpacity} />
+            </div>
+            <span dir="ltr" className="w-9 shrink-0 text-end font-mono text-[11px] text-zinc-400">{value.captionOpacity}%</span>
+          </div>
+        )}
+      </div>
+
+      {/* Preview: a game-like gradient stands in for the clip so a transparent caption can be judged */}
+      <div className="flex flex-col gap-1.5" aria-hidden>
+        <span className="text-[11px] text-muted">{tx.preview}</span>
+        <div
+          className="flex flex-col overflow-hidden rounded-[6px]"
+          style={{ background: onPicture ? undefined : 'repeating-conic-gradient(#2a2f36 0% 25%, #23272d 0% 50%) 0 0 / 12px 12px' }}
+        >
+          {!onPicture && look.placement === 'above' && band}
+          <div className="relative aspect-video w-full" style={{ background: 'linear-gradient(135deg, #3b5b7a 0%, #6b8f5a 45%, #c9a44c 100%)' }}>
+            {onPicture && <div className={`absolute inset-x-0 ${look.placement === 'overlay-top' ? 'top-0' : 'bottom-0'}`}>{band}</div>}
+          </div>
+          {!onPicture && look.placement === 'below' && band}
+        </div>
       </div>
     </div>
   );

@@ -19,6 +19,43 @@ export interface ChangelogEntry {
 /** Newest first. */
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '0.4.32',
+    en: {
+      added: [
+        'Folders on the Commands page. Make a folder, drag commands into it, rename it, reorder folders or close them. Folders travel with profiles, backups and shared commands.',
+        'Your own Home layouts. Save the current Home arrangement as a preset, name it, and switch between your presets and the built-in ones from the tabs at the top of Home.',
+        'Shoutout clips: choose where the caption sits (below or above the clip, or over it at the bottom or top) and its background (accent, dark, a colour you pick, or none) with its opacity.',
+        'First chatter of the stream: the first viewer to chat can be pinned in Twitch chat and protected from timeouts and duels for that stream only. Turn it on in Settings > Connections > Viewer perks.',
+        'Steal VIP with channel points: a new moderation step takes VIP from the viewer named in the redeem and gives it to the one who redeemed. A moderator who steals gives up moderator, since VIP is the lower role.',
+        'Timed VIP: VIP given by the app can last a set number of streams and is removed after that. See and change who has it in Settings > Connections > Viewer perks.',
+        'The Feed on Home now shows new subs, Prime subs, resubs with their months, and cheers with their bits.',
+        'Chat triggers have a new "Contains word" mode that matches the trigger only as its own word ("brb" answers "im going brb rn" but not "brbr"). The old behaviour is now called "Anywhere", and Regex rules became Anywhere rules.',
+        'Lead Moderator give-back: when a reward times out several lead mods at once, they get Lead back one after another, and the app remembers who is a lead mod even after a restart.',
+      ],
+      fixed: [
+        'The "This stream" time on Home only counts while Twitch says you are live, shows "Not live" otherwise, and starts at the moment the stream started instead of when the app opened.',
+        'Arabic: full stops and text alignment in every Settings row, and Arabic names and text on the new cards read in the right order.',
+      ],
+    },
+    ar: {
+      added: [
+        'مجلدات في صفحة الأوامر. أنشئ مجلداً واسحب الأوامر إليه، وغيّر اسمه أو ترتيب المجلدات أو أغلقها. المجلدات تنتقل مع الملفات الشخصية والنسخ الاحتياطية والأوامر المشاركة.',
+        'تخطيطاتك الخاصة للرئيسية. احفظ ترتيب الرئيسية الحالي كقالب باسم تختاره، وبدّل بين قوالبك والقوالب الجاهزة من التبويبات أعلى الرئيسية.',
+        'مقاطع الشاوت أوت: اختر مكان النص (تحت المقطع أو فوقه، أو عليه في الأسفل أو الأعلى) وخلفيته (لون التطبيق، أو داكنة، أو لون تختاره، أو بدون) ودرجة شفافيتها.',
+        'أول من يكتب في البث: يمكن تثبيت رسالة أول مشاهد يكتب في شات تويتش وحمايته من الإسكات والمبارزات لهذا البث فقط. فعّلها من الإعدادات > الاتصالات > ميزات المشاهدين.',
+        'سرقة الـ VIP بنقاط القناة: خطوة إشراف جديدة تأخذ الـ VIP من المشاهد المكتوب اسمه في الاسترداد وتعطيه لمن استرد. المشرف الذي يسرق يتخلى عن الإشراف، لأن الـ VIP رتبة أقل.',
+        'عضوية VIP لعدد من البثوث: الـ VIP الذي يعطيه التطبيق يمكن أن يستمر لعدد محدد من البثوث ثم يُزال. راجع من لديه وعدّل المدة من الإعدادات > الاتصالات > ميزات المشاهدين.',
+        'السجل في الرئيسية يعرض الآن الاشتراكات الجديدة واشتراكات Prime وتجديد الاشتراك مع عدد الأشهر، والبتس مع عددها.',
+        'محفزات الشات فيها وضع جديد "يحتوي الكلمة" يطابق المحفز ككلمة مستقلة فقط ("برب" ترد على "يلا برب" وليس على "وبرب"). السلوك القديم اسمه الآن "في أي مكان"، وقواعد Regex أصبحت قواعد "في أي مكان".',
+        'إرجاع رتبة المشرف الرئيسي: عندما يُسكت استرداد عدة مشرفين رئيسيين معاً، تعود لهم الرتبة واحداً بعد الآخر، ويتذكر التطبيق من هو المشرف الرئيسي حتى بعد إعادة التشغيل.',
+      ],
+      fixed: [
+        'مدة البث في الرئيسية تُحسب فقط عندما يقول تويتش إنك في بث مباشر، وتظهر "البث غير مباشر" في غير ذلك، وتبدأ من لحظة بدء البث وليس من فتح التطبيق.',
+        'العربية: النقاط ومحاذاة النص في كل صفوف الإعدادات، والأسماء والنصوص العربية في البطاقات الجديدة تظهر بالترتيب الصحيح.',
+      ],
+    },
+  },
+  {
     version: '0.4.31',
     en: {
       added: [

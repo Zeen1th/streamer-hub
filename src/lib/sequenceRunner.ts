@@ -61,6 +61,12 @@ export interface SequenceExecutionSinks {
   ) => Promise<{ ok: boolean; wasMod?: boolean; error?: string }>;
   /** Is this viewer shielded from the step's timeout/ban? */
   isModerationProtected?: (step: SequenceStep, target: string) => boolean;
+  /** Steal VIP: the thief takes the target's VIP badge (the host checks both and does the swap). */
+  stealVip?: (thief: string, target: string) => Promise<{ ok: boolean; error?: string | null; thiefLostMod?: boolean }>;
+  /** A VIP was given by a step that limits it to a number of streams. */
+  onTimedVipGranted?: (login: string, streams: number) => void;
+  /** A VIP was taken away by a step (Remove VIP, or stolen): forget any stream limit it had. */
+  onVipRemoved?: (login: string) => void;
   playSound?: (soundPath: string, volume?: number) => Promise<boolean>;
   speakTts?: (
     text: string,
@@ -524,6 +530,16 @@ export async function executeSequence(
             return { ok: false, executedSteps: executedCount, error: errMsg };
           }
 
+          if (action === 'steal_vip') {
+            const thief = extractTargetUsername(ctx.userLogin || ctx.username);
+            const outcome = await runStealVip(step, thief, firstTarget, ctx, sinks, (kind, msg) => log(kind, `[Sequence ${sequence.name}] Step ${i + 1}: ${msg}`));
+            if (!outcome.ok) {
+              if (topLevel) sinks.onStepComplete?.(i, step);
+              return { ok: false, executedSteps: executedCount, error: outcome.error };
+            }
+            break;
+          }
+
           const duration = step.durationSeconds && step.durationSeconds > 0 ? step.durationSeconds : 60;
           const reason = step.reason ? replaceSequenceTokens(step.reason, ctx) : `Triggered by ${ctx.username} via Streamer Hub`;
 
@@ -561,6 +577,11 @@ export async function executeSequence(
                   failure = userFriendlyMsg;
                   break;
                 }
+              } else if (action === 'vip' && (step.vipStreams ?? 0) > 0) {
+                sinks.onTimedVipGranted?.(cleanTarget, Math.floor(step.vipStreams ?? 0));
+                log('trigger', `[Sequence ${sequence.name}] Step ${i + 1}: VIP for ${cleanTarget} lasts ${Math.floor(step.vipStreams ?? 0)} stream(s).`);
+              } else if (action === 'unvip') {
+                sinks.onVipRemoved?.(cleanTarget);
               } else if (res.wasMod) {
                 log('system', `[Sequence ${sequence.name}] Step ${i + 1}: Note: ${cleanTarget} is a mod — temporarily unmodded, timed out for ${duration}s, and will be re-modded automatically.`);
               }
@@ -847,4 +868,65 @@ export async function executeSequence(
 
   log('trigger', `Sequence [${sequence.name}] completed (${executedCount} steps).`);
   return { ok: true, executedSteps: executedCount };
+}
+
+export const DEFAULT_STEAL_VIP_MESSAGE = {
+  en: '@{username} stole the VIP from @{target}!',
+  ar: '@{username} سرق الـ VIP من @{target}!',
+};
+export const DEFAULT_STEAL_VIP_NOT_VIP_MESSAGE = {
+  en: '@{username}, @{target} is not a VIP, so there is nothing to steal.',
+  ar: '@{username}، @{target} ليس VIP، فلا يوجد ما يُسرق.',
+};
+const STEAL_VIP_ALREADY = {
+  en: '@{username}, you are already a VIP.',
+  ar: '@{username}، أنت VIP بالفعل.',
+};
+const STEAL_VIP_SELF = {
+  en: '@{username}, you cannot steal your own VIP.',
+  ar: '@{username}، لا يمكنك سرقة الـ VIP من نفسك.',
+};
+
+/**
+ * Steal VIP: the viewer who redeemed (the thief) takes the VIP badge from the viewer they named. A shield never stops
+ * it. A moderator who steals gives up the mod role (Twitch does not allow both). With `vipStreams`, the thief's VIP
+ * lasts that many streams; the target's stream limit, if any, goes with their VIP.
+ */
+async function runStealVip(
+  step: SequenceStep,
+  thief: string,
+  target: string,
+  ctx: SequenceExecutionContext,
+  sinks: SequenceExecutionSinks,
+  log: (kind: LogKind, message: string) => void,
+): Promise<{ ok: boolean; error?: string }> {
+  const lang = sinks.language ?? 'en';
+  const say = async (template: string | undefined) => {
+    const text = replaceSequenceTokens((template ?? '').replace(/\{target\}/gi, target), ctx);
+    if (text.trim() && sinks.sendChatMessage) await sinks.sendChatMessage(text);
+  };
+  if (!thief) {
+    log('obs-error', 'Steal VIP skipped, nobody to give the VIP to (run it from a chat command or a channel points reward).');
+    return { ok: false, error: 'NO_THIEF' };
+  }
+  if (!sinks.stealVip) return { ok: true };
+
+  log('trigger', `Steal VIP: ${thief} takes the VIP of ${target}`);
+  const res = await sinks.stealVip(thief, target);
+  if (res.ok) {
+    sinks.onVipRemoved?.(target);
+    const streams = Math.floor(step.vipStreams ?? 0);
+    if (streams > 0) sinks.onTimedVipGranted?.(thief, streams);
+    else sinks.onVipRemoved?.(thief);
+    if (res.thiefLostMod) log('system', `Steal VIP: ${thief} was a moderator and gave up the mod role for the VIP.`);
+    await say(step.stealVipMessage ?? DEFAULT_STEAL_VIP_MESSAGE[lang]);
+    return { ok: true };
+  }
+
+  const error = res.error ?? 'UNKNOWN';
+  if (error === 'TARGET_NOT_VIP') await say(step.stealVipNotVipMessage ?? DEFAULT_STEAL_VIP_NOT_VIP_MESSAGE[lang]);
+  else if (error === 'ALREADY_VIP') await say(STEAL_VIP_ALREADY[lang]);
+  else if (error === 'SAME_USER') await say(STEAL_VIP_SELF[lang]);
+  log('obs-error', `Steal VIP failed: ${error}`);
+  return { ok: false, error: `Steal VIP: ${error}` };
 }

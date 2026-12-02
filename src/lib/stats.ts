@@ -32,7 +32,7 @@ export interface StreamTotals {
   clips?: number;
 }
 
-export type FeedKind = 'follow' | 'raid' | 'gift' | 'redeem' | 'duel' | 'streak' | 'clip';
+export type FeedKind = 'follow' | 'raid' | 'gift' | 'sub' | 'resub' | 'cheer' | 'redeem' | 'duel' | 'streak' | 'clip';
 
 export interface FeedEvent {
   id: string;
@@ -253,9 +253,28 @@ export function recentRate(series: number[], window = 5): number {
   return slice.reduce((a, b) => a + b, 0) / slice.length;
 }
 
+let feedSeq = 0;
+
 export function addFeedEvent(feed: FeedEvent[], event: Omit<FeedEvent, 'id'>, max = 60): FeedEvent[] {
-  const entry: FeedEvent = { ...event, id: `${event.at}-${feed.length}-${event.kind}-${event.who}` };
+  // The running number keeps ids unique once the list is full (its length stops changing at max)
+  feedSeq = (feedSeq + 1) % 1_000_000;
+  const entry: FeedEvent = { ...event, id: `${event.at}-${feedSeq}-${event.kind}-${event.who}` };
   return [entry, ...feed].slice(0, max);
+}
+
+/** A saved "this stream" older than this before Twitch's start time belongs to an earlier stream. */
+export const NEW_STREAM_GAP_MS = 5 * 60_000;
+
+/**
+ * The "this stream" session once Twitch says the channel is live since `startedAt`. Numbers from an earlier stream
+ * are dropped; otherwise the numbers stay and the on-air clock follows Twitch's start time exactly, so opening the
+ * app before going live does not add the waiting time to the stream.
+ */
+export function sessionForLiveStream(session: StatsSession, startedAt: number): { session: StatsSession; isNewStream: boolean } {
+  if (session.startedAt < startedAt - NEW_STREAM_GAP_MS) {
+    return { session: { startedAt, users: {}, totals: { ...EMPTY_TOTALS } }, isNewStream: true };
+  }
+  return { session: { ...session, startedAt }, isNewStream: false };
 }
 
 export function formatCompact(value: number): string {

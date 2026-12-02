@@ -26,6 +26,8 @@ public sealed class TwitchIrcClient : ITwitchClient
     public event Action<ChatClear>? ChatCleared;
     public event Action<TwitchRaidEvent>? RaidReceived;
     public event Action<TwitchWatchStreakEvent>? WatchStreakReceived;
+    public event Action<TwitchSubEvent>? SubReceived;
+    public event Action<TwitchCheerEvent>? CheerReceived;
     public event Action<TwitchGiftEvent>? GiftReceived;
     public event Action<TwitchState>? StateChanged;
     public event Action<TwitchInfo>? Info;
@@ -118,7 +120,16 @@ public sealed class TwitchIrcClient : ITwitchClient
     public TwitchIrcClient(string? pendingRemodsPath = null)
     {
         _remodManager = new PendingRemodManager(pendingRemodsPath);
+        var dataDir = !string.IsNullOrWhiteSpace(pendingRemodsPath)
+            ? Path.GetDirectoryName(Path.GetFullPath(pendingRemodsPath)) ?? "."
+            : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "StreamerHub");
+        _knownLeadMods = new KnownLeadModsStore(Path.Combine(dataDir, "known_lead_mods.json"));
     }
+
+    private readonly KnownLeadModsStore _knownLeadMods;
+
+    /// <summary>Called after Lead Moderator was given back, so the app keeps knowing this person is a lead mod.</summary>
+    public void RememberLeadMod(string login) => _knownLeadMods.Set(null, CleanUsername(login), true);
 
     public TwitchState State => _state;
 
@@ -1023,6 +1034,64 @@ public sealed class TwitchIrcClient : ITwitchClient
         }
     }
 
+    /// <summary>Is this viewer a VIP of the channel? Helix GET /channels/vips (channel:manage:vips covers reading).</summary>
+    public async Task<(bool Ok, bool IsVip, string? Error)> CheckIsVipAsync(string targetUsernameOrId, CancellationToken cancellationToken = default)
+    {
+        var cleanTarget = CleanUsername(targetUsernameOrId);
+        if (string.IsNullOrWhiteSpace(cleanTarget)) return (false, false, "EMPTY_TARGET");
+
+        var (broadcasterId, bErr) = await GetBroadcasterIdAsync(cancellationToken).ConfigureAwait(false);
+        if (string.IsNullOrWhiteSpace(broadcasterId)) return (false, false, bErr ?? "BROADCASTER_ID_NOT_FOUND");
+
+        var (targetResolved, targetUserId, _, targetErr) = await ResolveTargetUserAsync(cleanTarget, cancellationToken).ConfigureAwait(false);
+        if (!targetResolved || string.IsNullOrWhiteSpace(targetUserId)) return (false, false, targetErr ?? "USER_NOT_FOUND");
+
+        try
+        {
+            using var response = await SendHelixWithRetryAsync(
+                () => new HttpRequestMessage(HttpMethod.Get, $"https://api.twitch.tv/helix/channels/vips?broadcaster_id={Uri.EscapeDataString(broadcasterId)}&user_id={Uri.EscapeDataString(targetUserId)}"),
+                cancellationToken).ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode) return (false, false, await ReadHelixErrorAsync(response).ConfigureAwait(false));
+            using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false));
+            return (true, doc.RootElement.TryGetProperty("data", out var data) && data.GetArrayLength() > 0, null);
+        }
+        catch (Exception ex)
+        {
+            return (false, false, ex.Message);
+        }
+    }
+
+    /// <summary>
+    /// Pins a chat message at the top of the channel's chat (Helix PUT /chat/pins, generally available since May 2026).
+    /// No duration = pinned until the stream ends; otherwise 30 to 1800 seconds. Needs moderator:manage:chat_messages.
+    /// </summary>
+    public async Task<(bool Ok, string? Error)> PinChatMessageAsync(string messageId, int? durationSeconds = null, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(messageId)) return (false, "EMPTY_MESSAGE_ID");
+
+        var (broadcasterId, bErr) = await GetBroadcasterIdAsync(cancellationToken).ConfigureAwait(false);
+        if (string.IsNullOrWhiteSpace(broadcasterId)) return (false, bErr ?? "BROADCASTER_ID_NOT_FOUND");
+
+        var (moderatorId, mErr) = await GetModeratorIdAsync(cancellationToken).ConfigureAwait(false);
+        if (string.IsNullOrWhiteSpace(moderatorId)) return (false, mErr ?? "MODERATOR_ID_NOT_FOUND");
+
+        var url = $"https://api.twitch.tv/helix/chat/pins?broadcaster_id={Uri.EscapeDataString(broadcasterId)}&moderator_id={Uri.EscapeDataString(moderatorId)}&message_id={Uri.EscapeDataString(messageId.Trim())}";
+        if (durationSeconds is int seconds) url += $"&duration_seconds={Math.Clamp(seconds, 30, 1800)}";
+
+        try
+        {
+            using var response = await SendHelixWithRetryAsync(() => new HttpRequestMessage(HttpMethod.Put, url), cancellationToken).ConfigureAwait(false);
+            if (response.IsSuccessStatusCode) return (true, null);
+            // 409: this exact message is already pinned, which is what was asked for
+            if (response.StatusCode == HttpStatusCode.Conflict) return (true, null);
+            return (false, await ReadHelixErrorAsync(response).ConfigureAwait(false));
+        }
+        catch (Exception ex)
+        {
+            return (false, ex.Message);
+        }
+    }
+
     public async Task<(bool Ok, string? Error)> ClearChatAsync(CancellationToken cancellationToken = default)
     {
         var (broadcasterId, bErr) = await GetBroadcasterIdAsync(cancellationToken).ConfigureAwait(false);
@@ -1302,6 +1371,8 @@ public sealed class TwitchIrcClient : ITwitchClient
         {
             isLeadMod = cachedRole.IsLeadMod;
         }
+        // Lead mods who have not chatted since the app started are known from earlier streams
+        if (!isLeadMod) isLeadMod = _knownLeadMods.Contains(targetUserId, targetLogin);
 
         var (checkOk, isMod, _) = await CheckIsModeratorAsync(targetUserId, cancellationToken).ConfigureAwait(false);
         var targetIsMod = (checkOk && isMod) || isLeadMod;
@@ -1510,6 +1581,11 @@ public sealed class TwitchIrcClient : ITwitchClient
                 GiftReceived?.Invoke(gift);
                 return;
             }
+            if (TwitchUsernoticeParser.TryParseSub(line, out var sub))
+            {
+                SubReceived?.Invoke(sub);
+                return;
+            }
             return;
         }
         if (line.Contains(" PRIVMSG ", StringComparison.Ordinal))
@@ -1518,6 +1594,10 @@ public sealed class TwitchIrcClient : ITwitchClient
             {
                 _sawMessage = true;
                 Info?.Invoke(new TwitchInfo("messages-flowing", null));
+            }
+            if (TwitchUsernoticeParser.TryParseCheer(line, out var cheer))
+            {
+                CheerReceived?.Invoke(cheer);
             }
             HandlePrivmsg(line);
         }
@@ -1537,6 +1617,11 @@ public sealed class TwitchIrcClient : ITwitchClient
                 var login = message.UserLogin ?? message.Username.ToLowerInvariant();
                 var displayName = message.DisplayName ?? message.Username;
                 RememberChatter(message.UserId, login, displayName);
+            }
+            // Badges are the only way to learn who is a lead mod; a mod badge without Lead means they are not one now
+            if (message.IsLeadMod || message.IsMod)
+            {
+                _knownLeadMods.Set(message.UserId, message.UserLogin, message.IsLeadMod);
             }
 
             ChatMessageReceived?.Invoke(message);
@@ -2037,6 +2122,59 @@ public static class TwitchUsernoticeParser
         if (string.IsNullOrWhiteSpace(id)) id = Guid.NewGuid().ToString("N");
 
         gift = new TwitchGiftEvent(id, displayName, login, anonymous, count, tier, recipient, total, DateTime.UtcNow.ToString("o"));
+        return true;
+    }
+
+    /// <summary>A new sub ("sub") or a shared resub ("resub"). Gifts and upgrades are not counted here.</summary>
+    public static bool TryParseSub(string line, [NotNullWhen(true)] out TwitchSubEvent? sub)
+    {
+        sub = null;
+        if (string.IsNullOrEmpty(line) || !line.Contains(" USERNOTICE ", StringComparison.Ordinal)) return false;
+        var tags = ParseTags(line);
+        if (!tags.TryGetValue("msg-id", out var msgId)) return false;
+        var isResub = msgId.Equals("resub", StringComparison.OrdinalIgnoreCase);
+        if (!isResub && !msgId.Equals("sub", StringComparison.OrdinalIgnoreCase)) return false;
+
+        tags.TryGetValue("display-name", out var displayName);
+        tags.TryGetValue("login", out var login);
+        displayName = Unescape(displayName);
+        if (string.IsNullOrWhiteSpace(displayName)) displayName = login ?? "Viewer";
+        if (string.IsNullOrWhiteSpace(login)) login = displayName.ToLowerInvariant();
+
+        var plan = tags.TryGetValue("msg-param-sub-plan", out var p) && !string.IsNullOrWhiteSpace(p) ? p : "1000";
+        var isPrime = plan.Equals("Prime", StringComparison.OrdinalIgnoreCase);
+        var months = 1;
+        if (tags.TryGetValue("msg-param-cumulative-months", out var m) && int.TryParse(m, out var parsed)) months = Math.Max(1, parsed);
+        if (!isResub) months = 1;
+
+        tags.TryGetValue("id", out var id);
+        if (string.IsNullOrWhiteSpace(id)) id = Guid.NewGuid().ToString("N");
+        sub = new TwitchSubEvent(id, displayName, login, plan, isPrime, months, DateTime.UtcNow.ToString("o"));
+        return true;
+    }
+
+    /// <summary>A chat message that carries bits (the "bits" tag). Anonymous cheers come from "ananonymouscheerer".</summary>
+    public static bool TryParseCheer(string line, [NotNullWhen(true)] out TwitchCheerEvent? cheer)
+    {
+        cheer = null;
+        if (string.IsNullOrEmpty(line) || !line.StartsWith('@') || !line.Contains(" PRIVMSG ", StringComparison.Ordinal)) return false;
+        var tags = ParseTags(line);
+        if (!tags.TryGetValue("bits", out var bitsText) || !int.TryParse(bitsText, out var bits) || bits <= 0) return false;
+
+        tags.TryGetValue("display-name", out var displayName);
+        displayName = Unescape(displayName);
+        string? login = null;
+        // Tag values never hold a space, so the first " :" starts the ":login!login@..." prefix
+        var prefix = line.IndexOf(" :", StringComparison.Ordinal);
+        var bang = prefix >= 0 ? line.IndexOf('!', prefix + 2) : -1;
+        if (bang > prefix + 2) login = line[(prefix + 2)..bang];
+        if (string.IsNullOrWhiteSpace(login)) login = (displayName ?? "viewer").ToLowerInvariant();
+        if (string.IsNullOrWhiteSpace(displayName)) displayName = login;
+        var anonymous = login.Equals("ananonymouscheerer", StringComparison.OrdinalIgnoreCase);
+
+        tags.TryGetValue("id", out var id);
+        if (string.IsNullOrWhiteSpace(id)) id = Guid.NewGuid().ToString("N");
+        cheer = new TwitchCheerEvent(id, anonymous ? "Anonymous" : displayName, login, anonymous, bits, DateTime.UtcNow.ToString("o"));
         return true;
     }
 

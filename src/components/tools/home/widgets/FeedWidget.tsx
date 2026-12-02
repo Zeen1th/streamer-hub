@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { Clapperboard, Gem, Gift, Heart, Radio, Rocket, Swords, Flame } from 'lucide-react';
+import { Clapperboard, Gem, Gift, Heart, Radio, Rocket, Swords, Flame, Star, Repeat, Sparkles } from 'lucide-react';
 import { useStatsStore } from '../../../../store/statsStore';
 import { formatAgo, type FeedEvent, type FeedKind } from '../../../../lib/stats';
 import { useNow } from '../../../../lib/useNow';
@@ -11,6 +11,9 @@ const KIND: Record<FeedKind, { icon: ReactNode; tone: string }> = {
   follow: { icon: <Heart size={13} />, tone: 'text-rose-300 bg-rose-500/15' },
   raid: { icon: <Rocket size={13} />, tone: 'text-amber-300 bg-amber-500/15' },
   gift: { icon: <Gift size={13} />, tone: 'text-fuchsia-300 bg-fuchsia-500/15' },
+  sub: { icon: <Star size={13} />, tone: 'text-violet-300 bg-violet-500/15' },
+  resub: { icon: <Repeat size={13} />, tone: 'text-violet-300 bg-violet-500/15' },
+  cheer: { icon: <Sparkles size={13} />, tone: 'text-sky-300 bg-sky-500/15' },
   redeem: { icon: <Gem size={13} />, tone: 'text-cyan-300 bg-cyan-500/15' },
   duel: { icon: <Swords size={13} />, tone: 'text-orange-300 bg-orange-500/15' },
   streak: { icon: <Flame size={13} />, tone: 'text-emerald-300 bg-emerald-500/15' },
@@ -25,6 +28,12 @@ function describe(event: FeedEvent, h: HomeText): string {
       return h('feed.raid', { n: event.detail });
     case 'gift':
       return h('feed.gift', { n: event.detail });
+    case 'sub':
+      return h(event.detail === 'prime' ? 'feed.subPrime' : 'feed.sub');
+    case 'resub':
+      return h('feed.resub', { n: event.detail });
+    case 'cheer':
+      return h('feed.cheer', { n: event.detail });
     case 'redeem':
       return h('feed.redeem', { x: event.detail });
     case 'duel':

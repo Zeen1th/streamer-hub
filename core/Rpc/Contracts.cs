@@ -33,6 +33,8 @@ public sealed record CounterConfig
 public sealed record Counter
 {
     public string Id { get; init; } = string.Empty;
+    /// <summary>Folder on the Commands page (its name). Null = not in a folder.</summary>
+    public string? Folder { get; init; }
     public string Name { get; init; } = "Deaths";
     public int Count { get; init; }
     public CounterConfig Commands { get; init; } = new();
@@ -77,6 +79,8 @@ public sealed record TwitchSettings
 public sealed record AutoReply
 {
     public string Id { get; init; } = string.Empty;
+    /// <summary>Folder on the Commands page (its name). Null = not in a folder.</summary>
+    public string? Folder { get; init; }
     public List<string> Triggers { get; init; } = new();
     public string Trigger { get; init; } = string.Empty;
     public string Response { get; init; } = string.Empty;
@@ -280,6 +284,14 @@ public sealed record SequenceStep
 }
 
 public sealed record ModerationTargetPayload(string? Target);
+
+/// <summary>Steal VIP: the redeemer (thief) takes the VIP badge from the target.</summary>
+public sealed record StealVipPayload(string? Thief, string? Target);
+
+/// <summary>Pin a chat message. No duration = until the stream ends (Twitch allows 30 to 1800 seconds).</summary>
+public sealed record PinMessagePayload(string? MessageId, int? DurationSeconds = null);
+
+public sealed record PerksSavePayload(string? Json);
 public sealed record ModerationTimeoutPayload(string? Target, int? DurationSeconds = null, string? Reason = null);
 public sealed record ModerationSmartTimeoutPayload(string? Target, int? DurationSeconds = null, string? Reason = null);
 public sealed record ModerationBanPayload(string? Target, string? Reason = null);
@@ -313,11 +325,19 @@ public sealed record TwitchFollowEvent(string UserId, string UserName, string Us
 /// <summary>A gifted sub (one) or a gift bundle ("X gifted 5 subs"). Tier is the Twitch plan id: 1000, 2000 or 3000.</summary>
 public sealed record TwitchGiftEvent(string Id, string GifterName, string GifterLogin, bool Anonymous, int Count, string Tier, string? RecipientName, int TotalGifted, string At);
 
+/// <summary>A new sub or a shared resub (USERNOTICE sub / resub). Months is 1 for a new sub.</summary>
+public sealed record TwitchSubEvent(string Id, string UserName, string UserLogin, string Tier, bool IsPrime, int Months, string At);
+
+/// <summary>Bits cheered in a chat message.</summary>
+public sealed record TwitchCheerEvent(string Id, string UserName, string UserLogin, bool Anonymous, int Bits, string At);
+
 public sealed record TwitchWatchStreakEvent(string UserId, string UserName, string UserLogin, int Streak, string? Message);
 
 public sealed record CommandSequence
 {
     public string Id { get; init; } = string.Empty;
+    /// <summary>Folder on the Commands page (its name). Null = not in a folder.</summary>
+    public string? Folder { get; init; }
     public bool Enabled { get; init; } = true;
     public string Name { get; init; } = string.Empty;
     public string TriggerType { get; init; } = "channel_points"; // "channel_points" | "chat" | "both"
@@ -604,7 +624,11 @@ public sealed record ShowOverlayClipPayload(
     string? Animation = "zoom",
     int Size = 50,
     bool ShowCaption = true,
-    string? Caption = null
+    string? Caption = null,
+    string? CaptionPlacement = null,
+    string? CaptionBackground = null,
+    string? CaptionColor = null,
+    int? CaptionOpacity = null
 );
 
 /// <summary>What a Create Clip step asks for. Everything is optional; Twitch fills in its defaults.</summary>

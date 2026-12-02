@@ -70,6 +70,8 @@ export interface CounterConfig {
 
 export interface Counter {
   id: string;
+  /** Folder on the Commands page (its name). Missing = not in a folder. */
+  folder?: string;
   name: string;
   count: number;
   commands: CounterConfig;
@@ -93,6 +95,8 @@ export interface TwitchSettings {
 
 export interface AutoReply {
   id: string;
+  /** Folder on the Commands page (its name). Missing = not in a folder. */
+  folder?: string;
   triggers: string[];
   response: string;
   enabled: boolean;
@@ -112,7 +116,8 @@ export interface AutoReply {
   titleCounters?: TitleCounter[];
   minimumRank?: PermissionLevel;
   aiUserCooldownSeconds?: number;
-  matchMode: 'exact' | 'startsWith' | 'contains' | 'regex';
+  /** 'regex' is only in rules saved before v0.4.32; it is read as 'anywhere'. */
+  matchMode: 'exact' | 'startsWith' | 'contains' | 'anywhere' | 'regex';
   responseMode?: 'static' | 'ai';
   aiInstructions?: string;
   agentName?: string;
@@ -169,7 +174,9 @@ export type ModerationAction =
   | 'vip'
   | 'unvip'
   | 'clear_chat'
-  | 'shoutout';
+  | 'shoutout'
+  /** The viewer who redeems takes the target's VIP (a mod who does gives up the mod role). */
+  | 'steal_vip';
 
 export type SequenceStepType =
   | 'chat'
@@ -239,7 +246,7 @@ export interface ActionTrigger {
   chatCommand?: string;
   /** Extra chat commands that start the same action. `chatCommand` stays the first one. */
   chatCommands?: string[];
-  matchMode?: 'exact' | 'startsWith' | 'contains';
+  matchMode?: 'exact' | 'startsWith' | 'contains' | 'anywhere';
   /**
    * Chat trigger: who can use it. subscriber = subs, VIPs, mods and the streamer; vip = VIPs, mods and the streamer;
    * moderator = mods and the streamer. Missing = everyone.
@@ -298,6 +305,29 @@ export interface TwitchGiftEvent {
   tier: string;
   recipientName?: string | null;
   totalGifted: number;
+  at: string;
+}
+
+/** A new subscription or a shared resub (USERNOTICE sub / resub). Gifted subs come as TwitchGiftEvent. */
+export interface TwitchSubEvent {
+  id: string;
+  userName: string;
+  userLogin: string;
+  /** "1000", "2000", "3000" or "Prime". */
+  tier: string;
+  isPrime: boolean;
+  /** Total months subscribed; 1 for a new sub. */
+  months: number;
+  at: string;
+}
+
+/** Bits cheered in a chat message. */
+export interface TwitchCheerEvent {
+  id: string;
+  userName: string;
+  userLogin: string;
+  anonymous: boolean;
+  bits: number;
   at: string;
 }
 
@@ -372,6 +402,12 @@ export interface SequenceStep {
   modProtectedRoles?: Array<'moderator' | 'lead_moderator' | 'vip' | 'subscriber'>;
   /** Optional chat reply when the step skips a protected viewer. */
   modProtectedMessage?: string;
+  /** VIP / Steal VIP: the VIP lasts this many streams, then it is removed (0 or missing = keeps it). */
+  vipStreams?: number;
+  /** Steal VIP: chat reply when it worked. Tokens {username} (the thief) {target}. Missing = the default. */
+  stealVipMessage?: string;
+  /** Steal VIP: chat reply when the target is not a VIP. Tokens {username} {target}. */
+  stealVipNotVipMessage?: string;
   /** Reply for one specific protected viewer, keyed by lowercase login. Overrides `modProtectedMessage`. */
   modProtectedUserMessages?: Record<string, string>;
   commentText?: string;
@@ -442,6 +478,14 @@ export interface SequenceStep {
   clipShowCaption?: boolean;
   /** Tokens: {channel} {clip_title} {clip_creator}. Empty = "Go follow {channel}!". */
   clipCaption?: string;
+  /** Where the caption sits. Missing = below the clip (on its bottom edge when fullscreen). */
+  clipCaptionPlacement?: 'below' | 'above' | 'overlay-bottom' | 'overlay-top';
+  /** What is behind the caption text. Missing = the purple band. */
+  clipCaptionBackground?: 'accent' | 'dark' | 'color' | 'none';
+  /** #rrggbb, used when the background is 'color'. */
+  clipCaptionColor?: string;
+  /** 0 to 100, how solid a dark or colored band is. Missing = 85. */
+  clipCaptionOpacity?: number;
   /** Hold the next sub-action until the clip is over. */
   clipWaitForEnd?: boolean;
   /** Chat command that stops this clip while it plays. Missing = "!so skip". */
@@ -522,6 +566,8 @@ export interface SequenceStep {
 
 export interface CommandSequence {
   id: string;
+  /** Folder on the Commands page (its name). Missing = not in a folder. */
+  folder?: string;
   enabled: boolean;
   name: string;
   triggerType?: SequenceTriggerType;
@@ -967,6 +1013,10 @@ export const Channels = {
   TwitchModerationUnmod: 'twitch/moderation/unmod',
   TwitchModerationVip: 'twitch/moderation/vip',
   TwitchModerationUnvip: 'twitch/moderation/unvip',
+  TwitchModerationStealVip: 'twitch/moderation/steal-vip',
+  TwitchPinMessage: 'twitch/pin-message',
+  PerksLoad: 'perks/load',
+  PerksSave: 'perks/save',
   TwitchModerationClear: 'twitch/moderation/clear',
   TwitchModerationDeleteMessage: 'twitch/moderation/delete-message',
   TwitchModerationShoutout: 'twitch/moderation/shoutout',
@@ -1053,6 +1103,8 @@ export const Events = {
   ChatNotice: 'chat/notice',
   TwitchFollow: 'twitch/follow',
   TwitchWatchStreak: 'twitch/watch-streak',
+  TwitchSub: 'twitch/sub',
+  TwitchCheer: 'twitch/cheer',
   ObsWebsocketStatusChanged: 'obs/websocket-status-changed',
   VotesChanged: 'votes/changed',
   AlertsProgress: 'alerts/progress',
@@ -1198,6 +1250,17 @@ export interface HostApi {
     request: { target: string };
     response: { ok: boolean; error?: string };
   };
+  [Channels.TwitchModerationStealVip]: {
+    request: { thief: string; target: string };
+    /** error: TARGET_NOT_VIP, ALREADY_VIP, SAME_USER, THIEF_IS_BROADCASTER, or a Twitch message. */
+    response: { ok: boolean; error?: string | null; thiefLostMod?: boolean };
+  };
+  [Channels.TwitchPinMessage]: {
+    request: { messageId: string; durationSeconds?: number };
+    response: { ok: boolean; error?: string | null };
+  };
+  [Channels.PerksLoad]: { request: void; response: { json?: string | null } };
+  [Channels.PerksSave]: { request: { json: string }; response: { ok: boolean; error?: string | null } };
   [Channels.TwitchModerationUnvip]: {
     request: { target: string };
     response: { ok: boolean; error?: string };
@@ -1330,6 +1393,10 @@ export interface ShowOverlayClipRequest {
   size?: number;
   showCaption?: boolean;
   caption?: string;
+  captionPlacement?: string;
+  captionBackground?: string;
+  captionColor?: string;
+  captionOpacity?: number;
 }
 
 export interface CreateClipRequest {
@@ -1369,6 +1436,11 @@ export interface ShowOverlayClipPayload {
   animation: OverlayAnimation;
   size: number;
   caption: string;
+  /** Missing in payloads from older hosts; the page then uses the old look. */
+  captionPlacement?: string;
+  captionBackground?: string;
+  captionColor?: string;
+  captionOpacity?: number;
 }
 
 export interface GenerateGamingQuestionPayload {
@@ -1472,6 +1544,8 @@ export interface EventMap {
   [Events.ChatNotice]: { message: string; ok: boolean };
   [Events.TwitchFollow]: TwitchFollowEvent;
   [Events.TwitchWatchStreak]: TwitchWatchStreakEvent;
+  [Events.TwitchSub]: TwitchSubEvent;
+  [Events.TwitchCheer]: TwitchCheerEvent;
   [Events.ObsWebsocketStatusChanged]: { connected: boolean };
   [Events.VotesChanged]: PollState;
   [Events.AlertsProgress]: CompressionProgress;

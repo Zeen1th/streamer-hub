@@ -485,18 +485,12 @@ export function AiReplyStudioView({
                   { value: 'exact', label: t(lang, 'workspace.exact') },
                   { value: 'startsWith', label: t(lang, 'workspace.starts') },
                   { value: 'contains', label: t(lang, 'workspace.contains') },
-                  { value: 'regex', label: t(lang, 'workspace.regex') },
+                  { value: 'anywhere', label: t(lang, 'workspace.anywhere') },
                 ]}
                 onChange={(matchMode) => update(rule.id, { matchMode })}
               />
               <span className="text-[10.5px] text-muted">
-                {rule.matchMode === 'exact'
-                  ? 'Message must match the trigger word exactly.'
-                  : rule.matchMode === 'startsWith'
-                  ? 'Message starts with the trigger word.'
-                  : rule.matchMode === 'contains'
-                  ? 'Trigger word can appear anywhere inside the message.'
-                  : 'Treats trigger word as a regular expression.'}
+                {t(lang, `workspace.matchHint.${rule.matchMode === 'regex' ? 'anywhere' : rule.matchMode}`)}
               </span>
             </div>
 
