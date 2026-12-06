@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>First Chatter — configure</title>
+    <link rel="stylesheet" href="config.css" />
+  </head>
+  <body>
+    <main class="wrap">
+      <header class="head">
+        <span class="mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6" />
+            <path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18" />
+            <path d="M4 22h16" />
+            <path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22" />
+            <path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22" />
+            <path d="M18 2H6v7a6 6 0 0 0 12 0V2Z" />
+          </svg>
+        </span>
+        <div>
+          <h1 id="title">First Chatter</h1>
+          <p id="intro">Who was first to chat after each stream. Connect this channel to Streamer Hub once.</p>
+        </div>
+      </header>
+
+      <section class="card" aria-live="polite">
+        <div class="status" id="status">
+          <span class="dot" id="dot" aria-hidden="true"></span>
+          <span id="status-text">Checking…</span>
+        </div>
+
+        <form id="form" autocomplete="off">
+          <label for="code" id="label">Pairing code</label>
+          <input id="code" name="code" inputmode="text" maxlength="10" spellcheck="false" autocapitalize="characters" placeholder="XXXXXXXXXX" />
+          <p class="hint" id="hint">Create the code in Streamer Hub: Settings &gt; Connections &gt; First-chatter board.</p>
+          <div class="actions">
+            <button type="submit" id="save" disabled>Save</button>
+            <button type="button" id="unlink" class="ghost" hidden>Unlink</button>
+          </div>
+          <p class="error" id="error" role="alert" hidden></p>
+        </form>
+      </section>
+
+      <p class="foot">Streamer Hub</p>
+    </main>
+    <script src="https://extension-files.twitch.tv/helper/v1/twitch-ext.min.js"></script>
+    <script type="module" src="config.js"></script>
+  </body>
+</html>

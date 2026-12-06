@@ -1,0 +1,310 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>First Chatter — listing assets</title>
+    <style>
+      :root {
+        --navy: #0e1f3a;
+        --deep: #071021;
+        --ink: #eef3fb;
+        --muted: #9aabc2;
+        --gold: #f2c766;
+        --line: rgba(255, 255, 255, 0.1);
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        padding: 40px;
+        background: #1a1d24;
+        font-family: 'Segoe UI', system-ui, sans-serif;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 32px;
+        align-items: flex-start;
+      }
+
+      /* 100 x 100 logo */
+      #logo {
+        width: 100px;
+        height: 100px;
+        display: grid;
+        place-items: center;
+        background: radial-gradient(120% 120% at 30% 20%, #163153 0%, var(--deep) 70%);
+        border-radius: 22px;
+        color: var(--gold);
+      }
+      #logo svg { width: 56px; height: 56px; }
+
+      /* 300 x 200 discovery image */
+      #discovery {
+        position: relative;
+        width: 300px;
+        height: 200px;
+        padding: 20px;
+        overflow: hidden;
+        color: var(--ink);
+        background: radial-gradient(140% 120% at 85% 10%, #17365f 0%, #0b1729 55%, var(--deep) 100%);
+      }
+      #discovery .watermark {
+        position: absolute;
+        right: -34px;
+        bottom: -40px;
+        width: 158px;
+        height: 158px;
+        color: var(--gold);
+        opacity: 0.07;
+      }
+      #discovery .mark {
+        display: grid;
+        place-items: center;
+        width: 38px;
+        height: 38px;
+        border-radius: 10px;
+        color: var(--gold);
+        background: rgba(242, 199, 102, 0.12);
+        border: 1px solid rgba(242, 199, 102, 0.34);
+      }
+      #discovery .mark svg { width: 21px; height: 21px; }
+      #discovery h1 {
+        margin: 14px 0 6px;
+        font-size: 22px;
+        line-height: 1.05;
+        font-weight: 800;
+        letter-spacing: 0.06em;
+      }
+      #discovery p {
+        margin: 0;
+        font-size: 12px;
+        line-height: 1.4;
+        color: var(--muted);
+        max-width: 210px;
+      }
+      #discovery .podium {
+        position: absolute;
+        left: 20px;
+        bottom: 18px;
+        display: flex;
+        align-items: flex-end;
+        gap: 6px;
+      }
+      #discovery .podium i {
+        display: block;
+        width: 12px;
+        border-radius: 3px 3px 0 0;
+        background: rgba(255, 255, 255, 0.18);
+      }
+      #discovery .podium i:nth-child(1) { height: 14px; }
+      #discovery .podium i:nth-child(2) { height: 24px; background: var(--gold); }
+      #discovery .podium i:nth-child(3) { height: 10px; }
+
+      /* 1024 x 768 screenshot */
+      #shot {
+        position: relative;
+        width: 1024px;
+        height: 768px;
+        padding: 64px 56px;
+        color: var(--ink);
+        overflow: hidden;
+        background:
+          radial-gradient(70% 80% at 78% 40%, rgba(64, 116, 191, 0.25) 0%, rgba(7, 16, 33, 0) 62%),
+          linear-gradient(155deg, #101c30 0%, #070c16 68%);
+        display: grid;
+        grid-template-columns: 1fr 386px;
+        gap: 44px;
+        align-items: center;
+      }
+      #shot .grid {
+        position: absolute;
+        inset: 0;
+        background-image: linear-gradient(rgba(255, 255, 255, 0.035) 1px, transparent 1px),
+          linear-gradient(90deg, rgba(255, 255, 255, 0.035) 1px, transparent 1px);
+        background-size: 34px 34px;
+        mask-image: linear-gradient(180deg, rgba(0, 0, 0, 0.55), transparent 75%);
+      }
+      #shot .copy { position: relative; z-index: 1; }
+      #shot h2 {
+        margin: 0 0 14px;
+        font-size: 45px;
+        line-height: 1.03;
+        letter-spacing: -0.03em;
+        font-weight: 800;
+        max-width: 14ch;
+      }
+      #shot .sub {
+        margin: 0 0 26px;
+        font-size: 16px;
+        line-height: 1.5;
+        color: var(--muted);
+        max-width: 40ch;
+      }
+      #shot ul { margin: 0 0 34px; padding: 0; list-style: none; }
+      #shot li {
+        display: flex;
+        gap: 10px;
+        align-items: flex-start;
+        font-size: 15px;
+        line-height: 1.45;
+        color: #d6dfec;
+        margin-bottom: 12px;
+      }
+      #shot li::before {
+        content: '';
+        width: 7px;
+        height: 7px;
+        margin-top: 8px;
+        border-radius: 50%;
+        background: var(--gold);
+        flex: none;
+      }
+      #shot .brand {
+        font-size: 11px;
+        letter-spacing: 0.22em;
+        text-transform: uppercase;
+        color: var(--muted);
+      }
+      #shot .preview {
+        position: relative;
+        z-index: 1;
+        width: 386px;
+        height: 528px;
+        border-radius: 16px;
+        padding: 34px;
+        display: grid;
+        place-items: center;
+        background: linear-gradient(180deg, rgba(255, 255, 255, 0.06), rgba(255, 255, 255, 0.015));
+        border: 1px solid var(--line);
+        box-shadow: 0 30px 70px rgba(0, 0, 0, 0.55);
+      }
+      /* 1024 x 768 pairing screenshot */
+      #shot2 {
+        width: 1024px;
+        height: 768px;
+        padding: 64px 56px;
+        display: grid;
+        grid-template-columns: 1fr 470px;
+        gap: 44px;
+        align-items: center;
+        color: #14161a;
+        background: #f3f5f8;
+      }
+      #shot2 h2 {
+        margin: 0 0 14px;
+        font-size: 44px;
+        line-height: 1.04;
+        letter-spacing: -0.03em;
+        font-weight: 800;
+        max-width: 13ch;
+      }
+      #shot2 .sub {
+        margin: 0 0 26px;
+        font-size: 16px;
+        line-height: 1.5;
+        color: #5c6472;
+        max-width: 38ch;
+      }
+      #shot2 ul { margin: 0 0 34px; padding: 0; list-style: none; }
+      #shot2 li {
+        display: flex;
+        gap: 10px;
+        align-items: flex-start;
+        font-size: 15px;
+        line-height: 1.45;
+        color: #2a303a;
+        margin-bottom: 12px;
+      }
+      #shot2 li::before {
+        content: '';
+        width: 7px;
+        height: 7px;
+        margin-top: 8px;
+        border-radius: 50%;
+        background: #6b4fd8;
+        flex: none;
+      }
+      #shot2 .brand {
+        font-size: 11px;
+        letter-spacing: 0.22em;
+        text-transform: uppercase;
+        color: #8b93a1;
+      }
+      #shot2 .preview {
+        padding: 16px;
+        border-radius: 16px;
+        background: #fff;
+        border: 1px solid #dfe2e8;
+        box-shadow: 0 24px 60px rgba(16, 24, 40, 0.16);
+      }
+      #shot2 iframe { width: 100%; height: 460px; border: 0; display: block; border-radius: 6px; }
+    </style>
+  </head>
+  <body>
+    <div id="logo" aria-label="First Chatter logo">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6" />
+        <path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18" />
+        <path d="M4 22h16" />
+        <path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22" />
+        <path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22" />
+        <path d="M18 2H6v7a6 6 0 0 0 12 0V2Z" />
+      </svg>
+    </div>
+
+    <div id="discovery">
+      <svg class="watermark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6" />
+        <path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18" />
+        <path d="M4 22h16" />
+        <path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22" />
+        <path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22" />
+        <path d="M18 2H6v7a6 6 0 0 0 12 0V2Z" />
+      </svg>
+      <div class="mark">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6" />
+          <path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18" />
+          <path d="M4 22h16" />
+          <path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22" />
+          <path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22" />
+          <path d="M18 2H6v7a6 6 0 0 0 12 0V2Z" />
+        </svg>
+      </div>
+      <h1>FIRST<br />CHATTER</h1>
+      <p>Who was first to chat after you went live? Ranked on your channel page.</p>
+      <div class="podium"><i></i><i></i><i></i></div>
+    </div>
+
+    <div id="shot">
+      <div class="grid"></div>
+      <div class="copy">
+        <h2>First to chat, on the channel page.</h2>
+        <p class="sub">A panel under your stream that ranks the viewers who were first to talk after every stream went live.</p>
+        <ul>
+          <li>Works with Streamer Hub's own chat connection — no extra bot</li>
+          <li>Podium, top 8 and live updates while you stream</li>
+          <li>English and Arabic, dark look that fits Twitch</li>
+        </ul>
+        <div class="brand">Streamer Hub</div>
+      </div>
+      <div class="preview">
+        <iframe src="panel.html?preview=1&amp;language=en" title="First Chatter panel preview"></iframe>
+      </div>
+    </div>
+
+    <div id="shot2">
+      <div class="copy">
+        <h2>Connect once. Then it runs itself.</h2>
+        <p class="sub">Create a code in Streamer Hub, paste it into the extension’s Configure view, and the panel fills in from your own chat connection.</p>
+        <ul>
+          <li>No extra bot or account</li>
+          <li>Counting starts with your next stream</li>
+          <li>Disconnect any time — the public board comes down</li>
+        </ul>
+        <div class="brand">Streamer Hub</div>
+      </div>
+      <div class="preview">
+        <iframe src="config.html?preview=1&amp;language=en" title="First Chatter configure view"></iframe>
+      </div>
+    </div>
+  </body>
+</html>

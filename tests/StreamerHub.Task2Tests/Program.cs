@@ -105,7 +105,16 @@ Task ParsePrivmsgExtractsUserIdAndPreservesFlagsAndMessageAsync()
     AssertTrue(message.IsVip, "vip flag");
     AssertTrue(message.IsSubscriber, "subscriber flag");
     AssertEqual(timestamp.ToString("O"), message.Timestamp, "timestamp");
+    AssertEqual("1724716800000", message.SentAtMs?.ToString() ?? "null", "twitch send time");
     AssertEqual(0, message.Emotes.Count, "empty emotes tag yields no ranges");
+
+    // No tmi-sent-ts tag (older/odd lines): the app has no Twitch time for it
+    const string noTagLine = "@badge-info=;badges=;color=#00FF00;display-name=NoTag;emotes=;id=def;mod=0;room-id=999;subscriber=0;turbo=0;user-id=777;user-type= :notag!notag@notag.tmi.twitch.tv PRIVMSG #room :hi";
+    if (!TwitchPrivmsgParser.TryParse(noTagLine, timestamp, out ChatMessage? noTag))
+    {
+        throw new InvalidOperationException("expected the parser to recognize the tag-less PRIVMSG line");
+    }
+    AssertTrue(noTag.SentAtMs is null, "no tmi-sent-ts means no send time");
 
     return Task.CompletedTask;
 }

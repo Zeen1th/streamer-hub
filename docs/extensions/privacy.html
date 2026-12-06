@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>First Chatter — Privacy Policy</title>
+    <style>
+      :root {
+        --ink: #14161a;
+        --muted: #5c6472;
+        --line: #e3e6ec;
+        --paper: #ffffff;
+        --page: #f5f6f8;
+        --navy: #0e1f3a;
+        --gold: #c79a3a;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        background: var(--page);
+        color: var(--ink);
+        font-family: 'Segoe UI', 'Noto Naskh Arabic', system-ui, -apple-system, sans-serif;
+        line-height: 1.65;
+        -webkit-font-smoothing: antialiased;
+      }
+      header {
+        background: var(--navy);
+        color: #eef3fb;
+        padding: 26px 22px;
+      }
+      .head {
+        max-width: 760px;
+        margin: 0 auto;
+        display: flex;
+        align-items: center;
+        gap: 12px;
+      }
+      .mark {
+        display: grid;
+        place-items: center;
+        width: 38px;
+        height: 38px;
+        border-radius: 10px;
+        color: var(--gold);
+        background: rgba(199, 154, 58, 0.12);
+        border: 1px solid rgba(199, 154, 58, 0.35);
+        flex: none;
+      }
+      .mark svg { width: 20px; height: 20px; }
+      .head strong { font-size: 16px; letter-spacing: 0.02em; }
+      .head span { display: block; font-size: 12px; color: #9aabc2; letter-spacing: 0.14em; text-transform: uppercase; }
+      main {
+        max-width: 760px;
+        margin: 26px auto 60px;
+        padding: 0 22px;
+      }
+      article {
+        background: var(--paper);
+        border: 1px solid var(--line);
+        border-radius: 12px;
+        padding: 30px 32px 36px;
+        box-shadow: 0 1px 2px rgba(16, 24, 40, 0.05);
+      }
+      h1 { margin: 0 0 4px; font-size: 26px; letter-spacing: -0.02em; }
+      .meta { margin: 0 0 26px; font-size: 12.5px; color: var(--muted); }
+      h2 { margin: 28px 0 8px; font-size: 16px; letter-spacing: -0.01em; }
+      p, li { font-size: 14.5px; }
+      p { margin: 0 0 12px; }
+      ul { margin: 0 0 14px; padding-left: 20px; }
+      li { margin-bottom: 6px; }
+      a { color: #3b4bd8; }
+      .note {
+        margin: 20px 0;
+        padding: 12px 14px;
+        border-radius: 8px;
+        background: #fbf5e6;
+        border: 1px solid #ecd9a7;
+        font-size: 13.5px;
+      }
+      footer { max-width: 760px; margin: 0 auto; padding: 0 22px 40px; font-size: 12px; color: var(--muted); }
+      footer a { color: var(--muted); }
+    </style>
+  </head>
+  <body>
+    <header>
+      <div class="head">
+        <span class="mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6" /><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18" />
+            <path d="M4 22h16" /><path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22" />
+            <path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22" /><path d="M18 2H6v7a6 6 0 0 0 12 0V2Z" />
+          </svg>
+        </span>
+        <div><strong>First Chatter</strong><span>Twitch Extension</span></div>
+      </div>
+    </header>
+
+    <main>
+      <article>
+        <h1>Privacy Policy</h1>
+        <p class="meta">Effective 6 December 2026 · Applies to the First Chatter Twitch Extension</p>
+
+        <p>
+          First Chatter is a Twitch panel Extension that shows a channel's leaderboard of the viewers who were
+          first to chat after each stream went live. This policy explains what the Extension handles and where
+          that information goes. It is written for the people who watch and stream on the channels where the
+          Extension is installed.
+        </p>
+
+        <h2>What the Extension shows</h2>
+        <ul>
+          <li>Twitch display names of viewers who were first to chat, and how many times they were first.</li>
+          <li>Those viewers' public Twitch profile pictures, when available.</li>
+          <li>The leaderboard itself, which is public and can be seen by anyone viewing the channel page.</li>
+        </ul>
+
+        <h2>Where the information comes from</h2>
+        <p>
+          The board is produced by <strong>Streamer Hub</strong>, a separate desktop application that the
+          streamer runs on their own computer. Streamer Hub reads the channel's own chat, works out who was
+          first to talk after the stream started, and sends the resulting board to our small server. The
+          Extension does not read chat, does not ask viewers for their identity, and does not link viewers to a
+          Twitch account.
+        </p>
+
+        <div class="note">
+          We do not receive your email address, your Twitch login, your password, your IP address for
+          analytics, or any private account data. The only viewer information stored is what the streamer's own
+          chat already shows publicly: a display name and, if available, a profile picture.
+        </div>
+
+        <h2>Where it is stored and for how long</h2>
+        <p>
+          The board for a channel is stored on Cloudflare's network (Cloudflare Workers KV) and served to the
+          channel page over HTTPS. One record is kept per channel, containing that channel's top twenty names
+          and counts. It is replaced whenever the board changes and is deleted when the streamer disconnects the
+          Extension or resets their board. Streamer Hub also keeps its own tally on the streamer's computer.
+        </p>
+
+        <h2>Cookies, tracking and advertising</h2>
+        <p>
+          The Extension sets no cookies, runs no analytics, shows no advertising, and does not track you across
+          channels or websites. Twitch itself may provide the Extension with a session token inside the page;
+          we use it only to check that a request comes from a real Twitch extension frame, and we do not store
+          it.
+        </p>
+
+        <h2>Your choices</h2>
+        <p>
+          Because the board lists public chat activity on a public page, it can be seen by anyone. If you would
+          like a name removed, contact the streamer of the channel (they control their board and can reset or
+          disconnect it) or write to us at the address below and we will help.
+        </p>
+
+        <h2>Children</h2>
+        <p>
+          The Extension is not directed at children under 13 and does not knowingly collect information from
+          them.
+        </p>
+
+        <h2>Changes</h2>
+        <p>
+          If this policy changes, the new version will be posted on this page with a new effective date. Material
+          changes will also be noted in the Extension's listing.
+        </p>
+
+        <h2>Contact</h2>
+        <p>
+          Questions or removal requests: <a href="mailto:basil2epic@gmail.com">basil2epic@gmail.com</a>.
+        </p>
+      </article>
+    </main>
+
+    <footer>
+      <p>First Chatter is part of Streamer Hub. See also the <a href="./terms.html">Terms of Service</a>.</p>
+    </footer>
+  </body>
+</html>

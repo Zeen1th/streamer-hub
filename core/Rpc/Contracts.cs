@@ -446,6 +446,8 @@ public sealed record ChatMessage
     public bool IsSubscriber { get; init; }
     public string Message { get; init; } = string.Empty;
     public string Timestamp { get; init; } = string.Empty;
+    /// <summary>Twitch's own send time (the tmi-sent-ts tag) in epoch milliseconds, or null when the line had no tag.</summary>
+    public long? SentAtMs { get; init; }
     public IReadOnlyList<EmoteRange> Emotes { get; init; } = Array.Empty<EmoteRange>();
     /// <summary>The user's chosen Twitch chat colour, when they have set one.</summary>
     public string? Color { get; init; }

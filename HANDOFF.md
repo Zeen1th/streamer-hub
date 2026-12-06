@@ -1,6 +1,7 @@
 # Streamer Hub: Technical & Architecture Handoff
  
-**Version:** `v0.4.13`  
+**Version:** `v0.4.32`  
+**New session? Start with section 6b** (where the last session ended), then 6c and 6a for the latest releases.  
 **Repository:** [Zeen1th/streamer-hub](https://github.com/Zeen1th/streamer-hub)  
 **Target Platform:** Windows 10/11 (64-bit), Microsoft WebView2 Runtime, OBS Studio 28+  
 
@@ -527,32 +528,80 @@ Shipped together with everything 6b lists as waiting (lead mod give-back, develo
 - **Themes**: only Dark and Fluent (`normalizeTheme` maps old Light/System/Graphite to Dark). Fluent (`fluent-skin.css` + `npm run gen:skin`) is the Windows 11 look: chrome on the native backdrop, `[data-content-layer]` on the app `main`, light accent `#a5b4fc` with dark text, WinUI switches, 4/8 px corners. Window material (Settings > Appearance, Fluent only): Acrylic (default, see-through, with a dark tint under the page), Mica, Mica Alt, via `window/set-backdrop` -> `MainForm.SetBackdrop` (DWMSBT 3/2/4). Mica is opaque by design (Microsoft docs) and all three go solid when the window is not focused.
 - **Theme intro**: `ThemeIntroDialog.tsx` shows once to updaters (not new installs) after What's New and the tour, with a Dark vs Fluent preview that switches the app live.
 - **Other**: Add-step menu lost Clear chat and Ban (old steps keep them), UI emoji replaced by lucide icons, Arabic "المتسلسلات" -> "السلاسل/سلسلة", sidebar fully translated, Arabic order fixes on Home and in When/Then.
-- **Developer luck**: the owner asked twice to hide its Settings card while keeping the feature; declined (the visible status is the condition for the feature). Offered: shrink it to one row, or remove the feature.
+- **Developer luck** (owner asked to keep this out of changelogs and out of the UI): the feature stays, its Settings card does not. `DevLuckStatus.tsx` and the `devLuck.*` strings are gone; the duel path (`src/lib/devLuck.ts` + `dev-luck/get`) is untouched, so `dev-luck.json` still decides the coin-duel odds. Do not re-add a visible status card or a changelog line.
 - Concept mockups: claude.ai artifact "Streamer Hub UI Concept" (pages Concept v1 and Fluent).
 
-## 6b. Where the latest session ended (Nov 2026, after v0.4.30)
+## 6c. v0.4.32 (Dec 2026): folders, Home presets, viewer perks, feed subs and cheers
 
-**Shipped**: v0.4.24 to v0.4.30 (see 2.14). Release flow unchanged (5.2); the release commit message carries the summary.
+Released 2026-12-02 (commit `0c4064a`, tag `v0.4.32`, installer published by GitHub Actions).
+- **Command folders**: `folder` field on Counter / AutoReply / CommandSequence, so folders travel with profiles, backups and shares. Folder order, empty folders and closed folders live in localStorage `streamer-hub-command-folders-v1` per profile (`src/lib/commandFolders.ts`, `src/store/commandFolderStore.ts`, `FolderSection` in `CommandsView.tsx`). New-folder button is icon-only (`FolderPlus`).
+- **Home custom presets**: save the current layout as a named preset next to the built-in ones (`src/lib/homeLayout.ts`, `homeLayoutStore.ts`, localStorage `streamer-hub-home-presets-v1`, `CustomPresetsEditor` in `HomeView.tsx`).
+- **Shoutout clip caption**: placement `below | above | overlay-bottom | overlay-top`, background `accent | dark | color | none` with colour and opacity (`src/lib/clipCaption.ts`, `ClipStepEditor.tsx`, `ClipOverlayScene.tsx`; step fields `clipCaption*`, payload `caption*` in TS and `core/Rpc/Contracts.cs`). Unknown values fall back to the old purple band below.
+- **Viewer perks** (Settings > Connections > Viewer perks, `StreamPerksSettings.tsx`; `src/lib/streamPerks.ts`, `src/store/perksStore.ts`, host `core/Storage/PerksStore.cs` = `stream-perks.json` + `.bak`, channels `perks/load|save`):
+  - First chatter of the stream: optional pin in Twitch chat (`twitch/pin-message`, Helix `PUT /helix/chat/pins`) and a shield for that stream only (hooks into `isModerationProtected` and the duel `isProtected`).
+  - Timed VIP: VIP given by the app lasts N streams, then is removed.
+  - Steal VIP: sequence step `moderationAction: 'steal_vip'`, target defaults to `{target}` (the name typed in the redeem). Host `core/Twitch/VipSteal.cs`, channel `twitch/moderation/steal-vip`. A mod or lead mod who steals gives up mod (owner: VIP is the lower role and they still get it); rollback on failure.
+- **Live feed**: host parses USERNOTICE `sub` / `resub` (`TryParseSub`) and PRIVMSG `bits` (`TryParseCheer`, login taken from the prefix, anonymous = `ananonymouscheerer`) in `TwitchIrcClient.cs`; events `twitch/sub`, `twitch/cheer`; stats store `recordSub` / `recordCheer`; feed kinds `sub | resub | cheer`. Feed ids use a running counter (`feedSeq`) so they stay unique when the feed is full. Gifts still show once per bundle. Nothing is added while Twitch says offline; own redeems and own clips are not in the feed (owner was told; may want that changed).
+- **Stream timer**: Home header shows "This stream" only when `streamLive === 'live'`, "Not live" when offline, nothing when unknown. `sessionForLiveStream` (stats.ts) sets the session start to Twitch's `startedAt` exactly and drops numbers older than 5 min before it.
+- **Trigger match modes**: `contains` now means "Contains word" (`src/lib/wordMatch.ts`, Arabic aware); the old substring behaviour is `anywhere`, and old `regex` rules behave as `anywhere`.
+- **Lead mod give-back**: restores run one at a time (`_leadRestoreGate`, 2 min limit per turn) and lead mods are remembered on disk (`core/Twitch/KnownLeadModsStore.cs`, `known_lead_mods.json`).
+- **Arabic**: `SettingRow` title and description use `dir="auto"` + `text-start` (fixes full stops on the wrong side in every Settings row); perks card names wrapped in `<bdi dir="auto">`.
+- Tests: `clipCaption`, `commandFolders`, `streamPerks`, `sequenceRunner.vip`, stats (`sessionForLiveStream`, unique feed ids), autoReplyRules / triggerCommands word matching; C# Task2 `parse_subs_resubs_and_cheers`. At ship time: 477/477 JS tests, host Release build 0 warnings.
 
-**On local `main`, committed but NOT pushed or released**
-- `1a1e6df` merge of `feat/lead-mod-dashboard` (the optional Lead Moderator give-back, see 2.14).
-- `ff7a7ee` **developer luck**: when `zeen1_th` plays a coin duel, the odds come from `dev-luck.json` on GitHub `main`, read through the GitHub contents API only at that moment (1 min memory, 1.5 s timeout means normal odds; `src/lib/devLuck.ts`, host `dev-luck/get`). Settings > System shows its status read-only (`DevLuckStatus.tsx`). Toggle with `scripts/dev-luck.ps1 on|off|set N|status` (uses `gh`). `dev-luck.json` starts `enabled: false`; it only exists on GitHub once `main` is pushed. The owner said every user is a friend who knows; it is deliberately not in the changelog.
+## 6b. Where the latest session ended (2026-12-05, after v0.4.32)
 
-**Uncommitted in the working tree (built and checked, waiting for "ship")**
-- **Leaderboard backup**: `core/Storage/StatsBackupStore.cs` keeps `%AppData%\StreamerHub\stats.json` (+ `.bak`, 7 daily snapshots, 5 before-reset copies); channels `stats/backup-save|backup-load|backups-list|backup-restore`; the page sends at most every 30 s and on hide; `pickStatsToKeep` restores the host copy when the page storage is lost or older; Settings > Backups "Leaderboards" restore list (`StatsBackups.tsx`); Reset everything moves stats.json aside.
-- The made-up `streamer` login is ignored and purged from stats.
-- Leaderboard **Expand** modal: top 10, then "Show all" (`LeaderboardModal.tsx`, `LeaderboardRows.tsx`).
-- Next release would be **v0.4.31** (leaderboard backup/expand + lead mod give-back option; do not mention developer luck in the changelog).
+**Shipped**: v0.4.32 is the latest release. `main` on GitHub = local `main` (`0c4064a`). Nothing committed is unpushed.
+
+**Working tree**: clean except untracked `core/out/` (stray build output, safe to delete) and copies of the voice-commands design and plan in `docs/superpowers/` (they belong to the voice branch; do not commit them on main).
+
+**Not tested on a real stream yet**
+- v0.4.32: pinning the first chatter's message, the steal VIP swap (unmod / unvip / vip), timed VIP removal, subs / resubs / cheers in the feed (only mock events so far).
+- Older: video requests in real OBS (sound/autoplay), numbered picture sources, category switching on a real title update, the Lead Moderator dashboard window, Arabic in the Starter profile.
 
 **Branches**
-- `feat/voice-commands` (worktree `.claude/worktrees/voice-commands`, cut from v0.4.27, unmerged, not live-tested): wake word, Whisper, Voice page, Change category step. Design and plan in `docs/superpowers/` on that branch (copies are untracked in the main checkout). Owner wants next: wake word renamed to **"اروديس" (Arodis)** and a "now speak" sound after the wake word (open question: where the sound plays, since OBS desktop audio would put it on stream). Vosk only knows English words, so Arodis needs sound-alike phrases or a trained openWakeWord model. Merge needs conflict work against v0.4.28+.
-- `feat/lead-mod-dashboard`: already merged into local main (also pushed as a backup branch).
+- `feat/voice-commands` (worktree `.claude/worktrees/voice-commands`, cut from v0.4.27, unmerged, not live-tested): wake word, Whisper, Voice page, Change category step. Owner wants the wake word renamed to **"اروديس" (Arodis)** and a "now speak" sound after the wake word (open question: where the sound plays, since OBS desktop audio would put it on stream). Vosk only knows English words, so Arodis needs sound-alike phrases or a trained openWakeWord model. Merge needs conflict work against v0.4.28+.
+- `feat/lead-mod-dashboard`: merged into main (kept on GitHub as a backup branch).
 
-**Loose ends**
-- Nightbot was given Lead Moderator on the owner's channel during the real Roles Manager test; the owner removes it.
-- Untracked `core/out/` is a stray build output folder; safe to delete.
-- Known flaky test: one random duel test in `npm test` fails now and then; rerun.
-- Not live-tested yet: video requests in real OBS (sound/autoplay), numbered picture sources, category switching on a real title update, the dashboard login window, Arabic in the Starter profile.
+**Open decisions and loose ends**
+- Developer luck: hidden from the UI as the owner asked (Settings card and `devLuck.*` strings removed); the feature still runs off `dev-luck.json`. Keep it out of changelogs, and never re-add the status card.
+- Commands type-tab row overflows into a scrollbar when the left pane is narrow.
+- Known bug: Arabic chat lines with an English name or URL in the middle show scrambled in the app chat.
+- Nightbot was left as Lead Moderator from the Roles Manager test; the owner removes it.
+- Flaky: one random duel test in `npm test` fails now and then (rerun). C# `test_edge_tts_william` fails when the online TTS service is unreachable.
+
+**Working rules this owner expects**: no AI attribution in commits; do not commit or ship until asked ("ship" = changelog entry in `src/lib/changelog.ts` EN + AR, bump `package.json`, `core/StreamerHub.csproj`, `Titlebar.tsx`, commit, tag, push both, check `gh release view`); check UI changes visually in the `vite` preview; Arabic text through files and python patch scripts, never bash heredocs; lucide icons, no emoji in the UI.
+
+## 6d. Twitch panel Extension: first-chatter board (built 2026-12-06, not released)
+
+The board lives **inside Twitch** as a panel Extension under the player, not as an OBS overlay. Streamer Hub
+counts; a serverless Worker holds the data and pushes updates; the panel draws it.
+
+- **Counting** (`src/lib/firstChatter.ts`, `statsStore`): the earliest counted chat line whose Twitch
+  `tmi-sent-ts` is at or after the stream's `started_at`, credited once per `started_at`. The app keeps a
+  10-minute chat buffer so a late live check still finds the real first, and credits nobody for a stream
+  that started before it was connected (`watchingSince`). Bots and the broadcaster never count. The "Start
+  new stream" button cannot mint a second first.
+- **Publishing** (`src/lib/firstBoardPublisher.ts`, `core/Panel/FirstBoardClient.cs`): the web asks the host
+  (channels `panel/status|create-code|publish|disconnect`); the host POSTs to the Worker with a 10-character
+  pairing code kept in the DPAPI vault (`panel-board.bin`), never in settings JSON. Publishes are debounced
+  5 s and happen after each new first, at boot, after "Reset everything" and after a backup restore.
+- **Worker** (`extension/worker`): `GET /board`, `GET/POST/DELETE /pair`, `POST /publish`, `DELETE /board`.
+  Verifies the Extension JWT, stores one board per channel in KV, publishes over PubSub. Secrets only in
+  Worker env.
+- **Extension** (`extension/`): `panel.html` (318×460, podium + rows, EN/AR RTL, unlinked/empty/stale states)
+  and `config.html` for pairing. Setup, review checklist and limits: `docs/extensions/README.md`.
+- **Settings**: Settings > Connections > "First-chatter board (Twitch panel)" — create code, publish now,
+  disconnect.
+- **Decision still open**: public Twitch release (review, listing, privacy policy) vs Hosted Test only. The
+  build is the same either way; review assets are release-only.
+- **Owner actions before it can be seen**: register the Extension in the Twitch console, deploy the Worker,
+  set `WORKER_URL` in `panel.js`/`config.js` and `FirstBoardClient.DefaultBaseUrl`, add test accounts.
+- After the final review: the stream key is Twitch's own `started_at` (`liveStartedAt`, see
+  `src/lib/streamCredit.ts`), so "Start new stream" can no longer credit the same stream twice; a channel
+  counts as linked only after the Worker acknowledges it (dry-run check, then an automatic publish); failed
+  publishes stay pending and retry with backoff; unpairing and rotation remove the public board.
+- Tests at the time of writing: 510/510 JS (`npm test`), host Debug build clean, Task2/Task4 C# suites pass
+  (the known flaky `test_edge_tts_william` still fails without the online TTS service).
 
 ## 7. Where an earlier session ended (v0.4.8 to v0.4.13)
 

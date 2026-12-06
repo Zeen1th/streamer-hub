@@ -14,6 +14,8 @@ export interface UserStats {
   redemptions: number;
   /** Clips this viewer made with the clip command. Missing on stats saved before it existed. */
   clips: number;
+  /** Times this viewer was the first to chat after a stream went live. Missing on stats saved before it existed. */
+  firsts: number;
   /** Channel points spent on redemptions. */
   points: number;
   lastSeen: number;
@@ -83,10 +85,10 @@ export function isIgnoredUser(login: string, ...excluded: Array<string | null | 
 
 export function emptyUser(login: string, name?: string): UserStats {
   const key = userKey(login);
-  return { login: key, name: (name || login).trim().replace(/^@+/, '') || key, messages: 0, duelWins: 0, duelLosses: 0, gifts: 0, redemptions: 0, clips: 0, points: 0, lastSeen: 0 };
+  return { login: key, name: (name || login).trim().replace(/^@+/, '') || key, messages: 0, duelWins: 0, duelLosses: 0, gifts: 0, redemptions: 0, clips: 0, firsts: 0, points: 0, lastSeen: 0 };
 }
 
-export type UserPatch = Partial<Pick<UserStats, 'messages' | 'duelWins' | 'duelLosses' | 'gifts' | 'redemptions' | 'clips' | 'points'>>;
+export type UserPatch = Partial<Pick<UserStats, 'messages' | 'duelWins' | 'duelLosses' | 'gifts' | 'redemptions' | 'clips' | 'firsts' | 'points'>>;
 
 /** Adds the deltas in `patch` to a viewer's tally, creating the entry when needed. Mutates `users`. */
 export function bumpUser(users: UserStatsMap, login: string, name: string | undefined, patch: UserPatch, now: number): UserStats | null {
@@ -100,6 +102,7 @@ export function bumpUser(users: UserStatsMap, login: string, name: string | unde
   entry.gifts += patch.gifts ?? 0;
   entry.redemptions += patch.redemptions ?? 0;
   entry.clips = (entry.clips ?? 0) + (patch.clips ?? 0);
+  entry.firsts = (entry.firsts ?? 0) + (patch.firsts ?? 0);
   entry.points += patch.points ?? 0;
   entry.lastSeen = now;
   return entry;
@@ -119,6 +122,8 @@ export interface StatsSnapshot {
   minutes: Record<string, number>;
   giftIds: string[];
   lastActivity: number;
+  /** The Twitch start time of the stream whose first chatter was already credited; missing on older copies. */
+  firstStreamAt?: number | null;
 }
 
 /** A session older than this when the app starts is treated as a previous stream and archived into all-time only. */
@@ -154,9 +159,15 @@ export function parseStatsSnapshot(raw: unknown, now: number): StatsSnapshot | n
     minutes: parsed.minutes && typeof parsed.minutes === 'object' ? parsed.minutes : {},
     giftIds: Array.isArray(parsed.giftIds) ? parsed.giftIds.filter((id): id is string => typeof id === 'string') : [],
     lastActivity: typeof parsed.lastActivity === 'number' ? parsed.lastActivity : now,
+    firstStreamAt: typeof parsed.firstStreamAt === 'number' ? parsed.firstStreamAt : null,
   };
   dropLegacyUsers(loaded.allTime);
   dropLegacyUsers(loaded.session.users);
+  for (const users of [loaded.allTime, loaded.session.users]) {
+    for (const user of Object.values(users)) {
+      if (typeof user.firsts !== 'number' || !Number.isFinite(user.firsts)) user.firsts = 0;
+    }
+  }
   if (now - loaded.lastActivity > STALE_SESSION_MS) loaded.session = fresh();
   return loaded;
 }
@@ -190,6 +201,7 @@ export function mergeUsers(base: UserStatsMap, extra: UserStatsMap): void {
     have.gifts += add.gifts;
     have.redemptions += add.redemptions;
     have.clips = (have.clips ?? 0) + (add.clips ?? 0);
+    have.firsts = (have.firsts ?? 0) + (add.firsts ?? 0);
     have.points += add.points;
     have.lastSeen = Math.max(have.lastSeen, add.lastSeen);
     if (add.name) have.name = add.name;

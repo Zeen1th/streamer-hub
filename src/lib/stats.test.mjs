@@ -15,6 +15,7 @@ import {
   leaderboardChatLine,
   userKey,
   dropLegacyUsers,
+  emptyUser,
   parseStatsSnapshot,
   pickStatsToKeep,
   mergeUsers,
@@ -211,4 +212,24 @@ test('feed ids stay unique once the feed is full', () => {
   for (let i = 0; i < 80; i++) feed = addFeedEvent(feed, { kind: 'cheer', at: 5, who: 'Sara', detail: '100' }, 60);
   assert.equal(feed.length, 60);
   assert.equal(new Set(feed.map((e) => e.id)).size, 60);
+});
+
+test('firsts default to zero on old stats and can be bumped and merged', () => {
+  const parsed = parseStatsSnapshot({ allTime: { a: { login: 'a', name: 'A', messages: 1 } }, session: { startedAt: 1, users: { b: { login: 'b', name: 'B' } }, totals: {} }, feed: [], minutes: {}, giftIds: [], lastActivity: 2 }, 3);
+  assert.equal(parsed.allTime.a.firsts, 0);
+  assert.equal(parsed.session.users.b.firsts, 0);
+  assert.equal(parsed.firstStreamAt, null);
+
+  const users = {};
+  bumpUser(users, 'a', 'A', { firsts: 1 }, 5);
+  assert.equal(users.a.firsts, 1);
+
+  const base = { a: { ...emptyUser('a'), firsts: 2 } };
+  mergeUsers(base, { a: { ...emptyUser('a'), firsts: 3, messages: 1 } });
+  assert.equal(base.a.firsts, 5);
+});
+
+test('firstStreamAt survives a save round trip', () => {
+  const parsed = parseStatsSnapshot({ allTime: {}, session: { startedAt: 1, users: {}, totals: {} }, feed: [], minutes: {}, giftIds: [], lastActivity: 2, firstStreamAt: 1700 }, 3);
+  assert.equal(parsed.firstStreamAt, 1700);
 });

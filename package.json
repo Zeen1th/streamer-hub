@@ -9,7 +9,7 @@
     "preview": "vite preview",
     "typecheck": "tsc -b",
     "gen:skin": "node scripts/gen-fluent-skin.mjs",
-    "test": "node --test src/lib/*.test.mjs src/rpc/mockHost.test.mjs"
+    "test": "node --test src/lib/*.test.mjs src/rpc/mockHost.test.mjs extension/*.test.mjs extension/worker/test/*.test.mjs"
   },
   "dependencies": {
     "@fontsource/archivo": "^5.3.0",

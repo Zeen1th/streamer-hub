@@ -1729,6 +1729,7 @@ public static class TwitchPrivmsgParser
 
         string? userId = null;
         string? messageId = null;
+        long? sentAtMs = null;
         string? displayName = null;
         string? color = null;
         string? customRewardId = null;
@@ -1763,6 +1764,10 @@ public static class TwitchPrivmsgParser
                 else if (string.Equals(key, "color", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(val))
                 {
                     color = val.Trim();
+                }
+                else if (string.Equals(key, "tmi-sent-ts", StringComparison.OrdinalIgnoreCase) && long.TryParse(val, out var sentMs))
+                {
+                    sentAtMs = sentMs;
                 }
                 else if (string.Equals(key, "emotes", StringComparison.OrdinalIgnoreCase))
                 {
@@ -1838,6 +1843,7 @@ public static class TwitchPrivmsgParser
             IsSubscriber = isSubscriber,
             Message = messageText,
             Timestamp = timestamp.ToString("O"),
+            SentAtMs = sentAtMs,
             Emotes = emotes,
             Color = color,
             CustomRewardId = customRewardId,

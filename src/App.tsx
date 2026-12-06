@@ -27,7 +27,7 @@ import { useProfileStore } from './store/profileStore';
 import { useSettingsStore } from './store/settingsStore';
 import { useToolStore } from './store/toolStore';
 import { useUpdateStore } from './store/updateStore';
-import { useStatsStore } from './store/statsStore';
+import { startFirstBoardSync, useStatsStore } from './store/statsStore';
 import { startStreamStatusPolling } from './store/streamStatus';
 import { usePerksStore } from './store/perksStore';
 import { useTourStore } from './store/tourStore';
@@ -228,6 +228,7 @@ export default function App() {
         isVip: message.isVip,
         isSubscriber: message.isSubscriber,
       });
+      useStatsStore.getState().observeChat(message);
       useStatsStore.getState().recordMessage(message);
       usePerksStore.getState().onChatMessage(message);
       useLogStore.getState().addLocal({ kind: 'chat', message: message.message, username: message.username });
@@ -239,6 +240,8 @@ export default function App() {
       useObsChatStore.getState().addMessage(message);
       useVoteStore.getState().handleChatMessage(message);
     });
+    // If the Twitch panel is already paired, push the current board so it is never stale after a restart
+    startFirstBoardSync();
     const offRedemption = rpc.on(Events.TwitchChannelPointsRedeemed, (redemption) => {
       useSequenceStore.getState().handleChannelPointsRedemption(redemption);
       useAutoReplyStore.getState().handleChannelPointsRedemption(redemption);

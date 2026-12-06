@@ -1,3 +1,5 @@
+import type { FirstBoardRow } from '../lib/firstChatter';
+
 export const PROTOCOL_VERSION = 1;
 
 export interface RpcEnvelope {
@@ -843,6 +845,8 @@ export interface ChatMessage {
   isSubscriber: boolean;
   message: string;
   timestamp: string;
+  /** Twitch's own send time (the tmi-sent-ts tag) in epoch milliseconds; absent when the line had no tag. */
+  sentAtMs?: number;
   /** From the IRC `emotes` tag. Absent or empty when the message has none. */
   emotes?: EmoteRange[];
   /** From the IRC `color` tag. Absent when the user has not set one. */
@@ -1057,6 +1061,10 @@ export const Channels = {
   DialogPickFolder: 'dialog/pick-folder',
   DialogPickTextFile: 'dialog/pick-text-file',
   DevLuckGet: 'dev-luck/get',
+  PanelGetStatus: 'panel/status',
+  PanelCreateCode: 'panel/create-code',
+  PanelPublish: 'panel/publish',
+  PanelDisconnect: 'panel/disconnect',
   TwitchDashboardGetState: 'twitch-dashboard/get-state',
   TwitchDashboardLogin: 'twitch-dashboard/login',
   TwitchDashboardLogout: 'twitch-dashboard/logout',
@@ -1316,6 +1324,10 @@ export interface HostApi {
   [Channels.DialogPickFolder]: { request: { title?: string; initialPath?: string }; response: { path: string | null } };
   [Channels.DialogPickTextFile]: { request: { title?: string }; response: { path: string | null } };
   [Channels.DevLuckGet]: { request: undefined; response: { enabled: boolean; chance: number } };
+  [Channels.PanelGetStatus]: { request: undefined; response: { hasCode: boolean; paired: boolean; channelId: string | null; matches: boolean | null; lastPublishAt: string | null; lastError: string | null } };
+  [Channels.PanelCreateCode]: { request: undefined; response: { ok: boolean; code?: string; error?: string } };
+  [Channels.PanelPublish]: { request: { rows: FirstBoardRow[]; at: number; dryRun?: boolean }; response: { ok: boolean; error?: string | null; channelId?: string | null } };
+  [Channels.PanelDisconnect]: { request: undefined; response: { ok: boolean; error?: string | null } };
   [Channels.TwitchDashboardGetState]: { request: undefined; response: TwitchDashboardState };
   [Channels.TwitchDashboardLogin]: { request: undefined; response: { ok: boolean } };
   [Channels.TwitchDashboardLogout]: { request: undefined; response: TwitchDashboardState };

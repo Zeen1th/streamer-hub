@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using StreamerHub.Core.Host;
 using StreamerHub.Core.Overlay;
+using StreamerHub.Core.Panel;
 using StreamerHub.Core.Rpc;
 using StreamerHub.Core.Storage;
 using StreamerHub.Core.Twitch;
@@ -23,6 +24,18 @@ using (var release = JsonDocument.Parse("""
     AssertTrue(
         UpdateSupport.BuildInstallerArguments(@"R:\Apps\Streamer Hub").Contains("/DIR=\"R:\\Apps\\Streamer Hub\"", StringComparison.Ordinal),
         "installer targets the running app directory");
+}
+
+// First Chatter panel: pairing codes are unambiguous and the right length
+{
+    var code = FirstBoardClient.GenerateCode(new Random(1));
+    AssertEqual(10, code.Length, "pairing code length");
+    AssertTrue(code.All(c => FirstBoardClient.CodeAlphabet.Contains(c)), "pairing code alphabet");
+
+    // "Paired" means a code AND a channel the Worker acknowledged, never a code alone
+    AssertTrue(FirstBoardClient.IsPaired("ABCD2345JK", "42"), "a code plus a known channel is paired");
+    AssertTrue(!FirstBoardClient.IsPaired("ABCD2345JK", null), "a code alone is not paired");
+    AssertTrue(!FirstBoardClient.IsPaired("", "42"), "a channel alone is not paired");
 }
 
 // Raider clip sub-action: which clip is picked and how it is played

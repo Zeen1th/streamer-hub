@@ -150,6 +150,10 @@ public static class Channels
     public const string DialogPickFolder = "dialog/pick-folder";
     public const string DialogPickTextFile = "dialog/pick-text-file";
     public const string DevLuckGet = "dev-luck/get";
+    public const string PanelGetStatus = "panel/status";
+    public const string PanelCreateCode = "panel/create-code";
+    public const string PanelPublish = "panel/publish";
+    public const string PanelDisconnect = "panel/disconnect";
     public const string TwitchDashboardGetState = "twitch-dashboard/get-state";
     public const string TwitchDashboardLogin = "twitch-dashboard/login";
     public const string TwitchDashboardLogout = "twitch-dashboard/logout";

@@ -26,9 +26,15 @@ let started = false;
 export function startStreamStatusPolling() {
   if (started) return;
   started = true;
+  // "Watching since": a stream that started before this moment credits nobody, so no false firsts
+  if (useConnectionStore.getState().twitchConnected) useStatsStore.getState().markWatching(Date.now());
   useConnectionStore.subscribe((state, prev) => {
-    if (state.twitchConnected && !prev.twitchConnected) void poll();
+    if (state.twitchConnected && !prev.twitchConnected) {
+      useStatsStore.getState().markWatching(Date.now());
+      void poll();
+    }
     if (!state.twitchConnected && prev.twitchConnected) {
+      useStatsStore.getState().markWatching(null);
       useStatsStore.getState().setStreamStatus('unknown');
       usePerksStore.getState().onStatusUnknown();
     }

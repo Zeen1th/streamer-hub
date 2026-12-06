@@ -1,0 +1,11 @@
+name = "streamerhub-panel"
+pages_build_output_dir = "assets"
+compatibility_date = "2025-06-01"
+
+# Same KV namespace as the Workers deployment.
+[[kv_namespaces]]
+binding = "PANEL_KV"
+id = "4d1294ec395f4dde99f8a719ec3e9016"
+
+[vars]
+EXTENSION_CLIENT_ID = "cqogszi7msrgtfqqunh9ltakdydmzi"

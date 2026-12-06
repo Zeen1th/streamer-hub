@@ -1,8 +1,8 @@
 /*
  * Developer luck: a joke among the streamers who use Streamer Hub. When the developer (DEV_LOGIN) plays a coin duel,
  * their odds come from dev-luck.json in the GitHub repo, which the developer switches on and off. The app reads that
- * file only when the developer is actually in a duel, never in the background. Settings > System shows whether it is
- * on; streamers cannot change it.
+ * file only when the developer is actually in a duel, never in the background, and never shows it anywhere in the UI;
+ * streamers cannot change it.
  */
 
 export const DEV_LOGIN = 'zeen1_th';

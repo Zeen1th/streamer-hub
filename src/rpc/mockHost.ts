@@ -1173,6 +1173,18 @@ export class MockHost {
       case Channels.DevLuckGet:
         this.respond(request, { ...this.devLuck });
         break;
+      case Channels.PanelGetStatus:
+        this.respond(request, { hasCode: false, paired: false, channelId: null, matches: null, lastPublishAt: null, lastError: null });
+        break;
+      case Channels.PanelCreateCode:
+        this.respond(request, { ok: true, code: 'ABCD2345JK' });
+        break;
+      case Channels.PanelPublish:
+        this.respond(request, { ok: true, channelId: 'mock-channel' });
+        break;
+      case Channels.PanelDisconnect:
+        this.respond(request, { ok: true });
+        break;
       case Channels.DialogPickTextFile:
         this.respond(request, { path: 'C:\\StreamerHub\\questions.txt' });
         break;

@@ -23,6 +23,7 @@ import {
   pruneUsers,
   recordMinute,
   sessionForLiveStream,
+  userKey,
   type FeedEvent,
   type StatsSession,
   type StatsSnapshot,
@@ -30,6 +31,9 @@ import {
   type UserPatch,
   type UserStatsMap,
 } from '../lib/stats';
+import type { FirstCandidate } from '../lib/firstChatter';
+import { createStreamCredit, type StreamCreditIdentity } from '../lib/streamCredit';
+import { publishEmptyBoard, publishFirstBoard } from '../lib/firstBoardPublisher';
 
 const STORAGE_KEY = 'streamer-hub-stats-v1';
 const MAX_ALL_TIME_USERS = 2500;
@@ -58,6 +62,15 @@ interface StatsState {
   streamLive: 'unknown' | 'live' | 'offline';
   /** Twitch said live or offline. A new live stream starts a fresh "this stream", and the on-air clock follows Twitch's start time. */
   setStreamStatus(status: 'unknown' | 'live' | 'offline', startedAt?: number): void;
+  /** When the app's chat connection came up (null when it is down), so a stream started mid-session credits nobody. */
+  watchingSince: number | null;
+  markWatching(at: number | null): void;
+  /** The Twitch start time of the stream whose first chatter was already credited. */
+  firstStreamAt: number | null;
+  /** Twitch's started_at for the stream that is live now (null when not live); the stream identity. */
+  liveStartedAt: number | null;
+  /** Every chat line, even while the app still believes the channel is offline, so the real first can be elected later. */
+  observeChat(message: Pick<ChatMessage, 'username' | 'displayName' | 'userLogin' | 'id' | 'isSelf' | 'isBroadcaster' | 'sentAtMs'>): void;
   recordMessage(message: Pick<ChatMessage, 'username' | 'displayName' | 'userLogin'> & { id?: string; isSelf?: boolean }): void;
   recordFollow(event: TwitchFollowEvent): void;
   recordRaid(event: TwitchRaidEvent): void;
@@ -94,7 +107,7 @@ function load(now: number): Persisted {
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
 
 function snapshotOf(s: StatsState): Persisted {
-  return { allTime: s.allTime, session: s.session, feed: s.feed, minutes: s.minutes, giftIds: s.giftIds, lastActivity: Date.now() };
+  return { allTime: s.allTime, session: s.session, feed: s.feed, minutes: s.minutes, giftIds: s.giftIds, lastActivity: Date.now(), firstStreamAt: s.firstStreamAt };
 }
 
 function writeLocal(json: string) {
@@ -185,6 +198,14 @@ const initial = load(Date.now());
 /** What the page storage held at start, for choosing between it and the host copy. */
 const localAtStart = { allTime: { ...initial.allTime }, lastActivity: initial.lastActivity };
 
+/** Recent chat lines with Twitch's own timestamps: after a late "live" check, the real first is still in here. */
+const creditIdentity: StreamCreditIdentity = {
+  liveStartedAt: null,
+  firstStreamAt: initial.firstStreamAt ?? null,
+  watchingSince: null,
+};
+const streamCredit = createStreamCredit(creditIdentity);
+
 /** The streamer, their bot account and known bots are never counted as viewers. */
 const isNotViewer = (login: string) => {
   const connection = useConnectionStore.getState();
@@ -214,6 +235,18 @@ export const useStatsStore = create<StatsState>((set, get) => {
     scheduleSave(get);
   };
 
+  /** Credits one first for this Twitch stream and republishes the board. */
+  const creditFirst = (candidate: FirstCandidate, startedAt: number) => {
+    const s = get();
+    const now = Date.now();
+    bumpUser(s.allTime, candidate.login, candidate.name, { firsts: 1 }, now);
+    bumpUser(s.session.users, candidate.login, candidate.name, { firsts: 1 }, now);
+    streamCredit.credit(startedAt);
+    set({ firstStreamAt: startedAt, rev: s.rev + 1 });
+    scheduleSave(get);
+    publishFirstBoard(get().allTime);
+  };
+
   return {
     allTime: initial.allTime,
     session: initial.session,
@@ -222,17 +255,29 @@ export const useStatsStore = create<StatsState>((set, get) => {
     giftIds: initial.giftIds,
     rev: 0,
     streamLive: 'unknown',
+    watchingSince: null,
+    firstStreamAt: initial.firstStreamAt ?? null,
+    liveStartedAt: null,
+
+    markWatching: (at) => {
+      streamCredit.markWatching(at);
+      set({ watchingSince: at });
+    },
 
     setStreamStatus: (status, startedAt) => {
       const s = get();
       if (status !== 'live') {
-        if (s.streamLive !== status) set({ streamLive: status, rev: s.rev + 1 });
+        streamCredit.leaveLive();
+        if (s.streamLive !== status || s.liveStartedAt !== null) set({ streamLive: status, liveStartedAt: null, rev: s.rev + 1 });
         return;
       }
       const start = startedAt && startedAt > 0 ? startedAt : s.session.startedAt;
       const { session } = sessionForLiveStream(s.session, start);
-      set({ streamLive: 'live', session, rev: s.rev + 1 });
+      streamCredit.enterLive(start);
+      set({ streamLive: 'live', liveStartedAt: start, session, rev: s.rev + 1 });
       scheduleSave(get);
+      const candidate = streamCredit.elect(Date.now());
+      if (candidate) creditFirst(candidate, start);
     },
 
     recordMessage: (message) => {
@@ -247,6 +292,14 @@ export const useStatsStore = create<StatsState>((set, get) => {
       const now = Date.now();
       recordMinute(get().minutes, now);
       apply(login, message.displayName || message.username, { messages: 1 }, { messages: 1 });
+    },
+
+    observeChat: (message) => {
+      const login = message.userLogin || message.username;
+      if (!login || message.isSelf || message.id?.startsWith('self-') || isNotViewer(login)) return;
+      const name = (message.displayName || message.username || login).trim();
+      const candidate = streamCredit.observe({ login: userKey(login), name, sentAt: message.sentAtMs ?? Date.now() }, Date.now());
+      if (candidate && creditIdentity.liveStartedAt !== null) creditFirst(candidate, creditIdentity.liveStartedAt);
     },
 
     recordFollow: (event) => {
@@ -351,10 +404,21 @@ export const useStatsStore = create<StatsState>((set, get) => {
 
     resetAll: () => {
       keepBeforeReset(get());
-      set((s) => ({ allTime: {}, session: freshSession(Date.now()), feed: [], minutes: {}, giftIds: [], rev: s.rev + 1 }));
+      // The current stream stays credited: resetting must not hand it a second first, and the buffer goes too
+      streamCredit.reset();
+      set((s) => ({
+        allTime: {},
+        session: freshSession(Date.now()),
+        feed: [],
+        minutes: {},
+        giftIds: [],
+        firstStreamAt: creditIdentity.firstStreamAt,
+        rev: s.rev + 1,
+      }));
       // The empty table goes to the host too, otherwise a restart within 30 s would bring the old board back
       lastBackupAt = 0;
       scheduleSave(get);
+      publishEmptyBoard();
     },
 
     restoreFromJson: (json) => {
@@ -362,6 +426,7 @@ export const useStatsStore = create<StatsState>((set, get) => {
       if (!restored) return false;
       keepBeforeReset(get());
       adopt(restored);
+      publishFirstBoard(useStatsStore.getState().allTime);
       return true;
     },
   };
@@ -379,12 +444,16 @@ function keepBeforeReset(s: StatsState) {
 
 /** Replaces the live stats with `next`, in the store, the page storage and the host copy. */
 function adopt(next: Persisted) {
+  // A restored copy must not re-credit the stream that is live now
+  streamCredit.clearBuffer();
+  creditIdentity.firstStreamAt = next.firstStreamAt ?? null;
   useStatsStore.setState((s) => ({
     allTime: next.allTime,
     session: next.session,
     feed: next.feed,
     minutes: next.minutes,
     giftIds: next.giftIds,
+    firstStreamAt: next.firstStreamAt ?? null,
     rev: s.rev + 1,
   }));
   try {
@@ -439,3 +508,15 @@ rpc.on(Events.TwitchGift, (event) => useStatsStore.getState().recordGift(event))
 rpc.on(Events.TwitchWatchStreak, (event) => useStatsStore.getState().recordWatchStreak(event));
 rpc.on(Events.TwitchSub, (event) => useStatsStore.getState().recordSub(event));
 rpc.on(Events.TwitchCheer, (event) => useStatsStore.getState().recordCheer(event));
+
+/** At boot: if the panel is already paired, publish the current board so Twitch is never showing stale names. */
+export function startFirstBoardSync(): void {
+  void rpc
+    .invoke(Channels.PanelGetStatus, undefined)
+    .then((status) => {
+      if (status?.paired) publishFirstBoard(useStatsStore.getState().allTime);
+    })
+    .catch(() => {
+      // no host (browser preview) or not reachable: nothing to sync
+    });
+}

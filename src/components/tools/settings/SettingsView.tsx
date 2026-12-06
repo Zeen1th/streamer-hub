@@ -51,9 +51,9 @@ import { LogCard } from './LogCard';
 import { SecondsBox, SettingGroup, SettingRow } from './SettingRow';
 import { useAutoReplyStore } from '../../../store/autoReplyStore';
 import { ResetCard } from './ResetCard';
-import { DevLuckStatus } from './DevLuckStatus';
 import { LeadModRestoreCard } from './LeadModRestoreCard';
 import { StreamPerksSettings } from './StreamPerksSettings';
+import { FirstBoardCard } from './FirstBoardCard';
 import { KeybindSettings } from './KeybindSettings';
 import { ObsSettings } from './ObsSettings';
 
@@ -502,7 +502,6 @@ export function SettingsView() {
           </SettingGroup>
 
           <LogCard lang={lang} />
-          <DevLuckStatus />
         </section>
       )}
 
@@ -633,6 +632,7 @@ export function SettingsView() {
           </SettingGroup>
           <LeadModRestoreCard />
           <StreamPerksSettings />
+          <FirstBoardCard />
           <h2 className="mb-3 pt-2 font-sans text-[13.5px] font-semibold text-ink">{t(lang, 'settings.groupObs')}</h2>
           <ObsSettings />
         </section>

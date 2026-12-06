@@ -1,0 +1,15 @@
+name = "streamerhub-panel"
+main = "src/index.js"
+compatibility_date = "2025-06-01"
+workers_dev = true
+
+# Created with: npx wrangler kv namespace create PANEL_KV
+[[kv_namespaces]]
+binding = "PANEL_KV"
+id = "4d1294ec395f4dde99f8a719ec3e9016"
+
+[vars]
+# The Extension's Client ID (dev.twitch.tv → Extensions → Stream first chatter)
+EXTENSION_CLIENT_ID = "cqogszi7msrgtfqqunh9ltakdydmzi"
+
+# The shared secret is not in this file: npx wrangler secret put EXTENSION_SECRET

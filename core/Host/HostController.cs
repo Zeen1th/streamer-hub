@@ -8,6 +8,7 @@ using StreamerHub.Core.Media;
 using StreamerHub.Core.Obs;
 using StreamerHub.Core.AI;
 using StreamerHub.Core.Overlay;
+using StreamerHub.Core.Panel;
 using StreamerHub.Core.Rpc;
 using StreamerHub.Core.Storage;
 using StreamerHub.Core.Twitch;
@@ -267,6 +268,7 @@ public sealed class HostController : IDisposable
     private readonly TokenVault _botTokens;
     private readonly SecretVault _openRouterKey;
     private readonly SecretVault _groqKey;
+    private readonly FirstBoardClient _firstBoard;
     private readonly OpenRouterClient _openRouter = new();
     private static readonly HttpClient UpdateHttp = new();
 
@@ -477,6 +479,7 @@ public sealed class HostController : IDisposable
         _botTokens = new TokenVault(Path.Combine(appData, "bot-token.bin"));
         _openRouterKey = new SecretVault(Path.Combine(appData, "openrouter-key.bin"));
         _groqKey = new SecretVault(Path.Combine(appData, "groq-key.bin"));
+        _firstBoard = new FirstBoardClient(new SecretVault(Path.Combine(appData, "panel-board.bin")), UpdateHttp);
         AlertTempStore.Initialize(appData);
         _alertCompressor = new AlertCompressorService(appData);
         _ttsService = new WindowsTtsService(_soundPlayer);
@@ -1313,6 +1316,37 @@ public sealed class HostController : IDisposable
         {
             var (enabled, chance) = await GetDevLuckAsync().ConfigureAwait(false);
             return new { enabled, chance };
+        });
+        _dispatcher.Register(Channels.PanelGetStatus, (_, _) =>
+        {
+            var state = _firstBoard.GetState();
+            return Task.FromResult<object?>(new
+            {
+                hasCode = state.HasCode,
+                paired = state.Paired,
+                channelId = state.ChannelId,
+                matches = state.Matches,
+                lastPublishAt = state.LastPublishAt,
+                lastError = state.LastError,
+            });
+        });
+        _dispatcher.Register(Channels.PanelCreateCode, async (_, ct) =>
+        {
+            var code = await _firstBoard.CreateCodeAsync(ct).ConfigureAwait(false);
+            return (object?)new { ok = true, code };
+        });
+        _dispatcher.Register(Channels.PanelPublish, async (payload, ct) =>
+        {
+            var request = Json.Deserialize<PanelPublishRequest>(payload ?? default);
+            if (request is null) return new { ok = false, error = (string?)"INVALID BOARD", channelId = (string?)null };
+            var rows = request.Rows ?? new List<FirstBoardRow>();
+            var result = await _firstBoard.PublishAsync(rows, request.At, request.DryRun, _emoteBroadcasterId, ct).ConfigureAwait(false);
+            return new { ok = result.Ok, error = result.Error, channelId = result.ChannelId };
+        });
+        _dispatcher.Register(Channels.PanelDisconnect, async (_, ct) =>
+        {
+            var (ok, error) = await _firstBoard.DisconnectAsync(ct).ConfigureAwait(false);
+            return new { ok, error };
         });
         _dispatcher.Register(Channels.TwitchUpdateTitle, async (payload, _) =>
         {
