@@ -313,3 +313,16 @@ test('avatar gap: overlays saved before it existed keep their old spacing (the b
   assert.equal(normalizeChatOverlaySettings({ version: 2, avatar: { gap: -3 } }).avatar.gap, 0);
   assert.equal(createDefaultChatOverlaySettings().avatar.gap, 16);
 });
+
+test('shared chat fields survive normalization', () => {
+  const message = normalizeChatOverlayMessage({ id: 'sh1', username: 'other', message: 'hi', isSharedChat: true, sourceChannel: 'OtherChannel' });
+  assert.equal(message.isSharedChat, true);
+  assert.equal(message.sourceChannel, 'OtherChannel');
+  assert.equal(normalizeChatOverlayMessage({ id: 'm1', username: 'mine', message: 'hi' }).isSharedChat, false);
+});
+
+test('shared chat defaults: shown, source channel hidden', () => {
+  const d = createDefaultChatOverlaySettings();
+  assert.equal(d.filters.showSharedChat, true);
+  assert.equal(d.filters.showSharedSource, false);
+});

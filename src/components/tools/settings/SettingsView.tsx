@@ -1,3 +1,4 @@
+import { BotAccountsList } from './BotAccountsList';
 import {
   AlertCircle,
   AppWindow,
@@ -101,6 +102,7 @@ export function SettingsView() {
   const twitchChannel = useConnectionStore((s) => s.twitchChannel);
   const botConnected = useConnectionStore((s) => s.botConnected);
   const botLogin = useConnectionStore((s) => s.botLogin);
+  const bots = useConnectionStore((s) => s.bots);
   const activeChatSender = useConnectionStore((s) => s.activeChatSender);
   const activeChatSenderLogin = useConnectionStore((s) => s.activeChatSenderLogin);
   const broadcasterAvatarUrl = useConnectionStore((s) => s.broadcasterAvatarUrl);
@@ -565,32 +567,7 @@ export function SettingsView() {
 
             {botAccountEnabled && (
               <>
-                <SettingRow
-                  icon={<span className={`block size-2.5 rounded-full ${botConnected ? 'bg-emerald-500' : 'bg-ink/30'}`} />}
-                  title={t(lang, 'settings.botAccount')}
-                  description={
-                    botConnected
-                      ? botLogin
-                        ? `@${botLogin}`
-                        : lang === 'ar'
-                          ? 'البوت متصل'
-                          : 'Bot connected'
-                      : lang === 'ar'
-                        ? 'غير متصل'
-                        : 'Offline'
-                  }
-                >
-                  {botConnected && (
-                    <Button variant="outline" size="sm" onClick={() => rpc.invoke(Channels.TwitchBotForget).catch(() => undefined)}>
-                      <LogOut size={13} />
-                      {lang === 'ar' ? 'إزالة' : 'Remove'}
-                    </Button>
-                  )}
-                  <Button size="sm" disabled={mockMode} onClick={() => rpc.invoke(Channels.TwitchBotAuthorize).catch(() => undefined)}>
-                    <Bot size={13} />
-                    {t(lang, 'settings.botAccountConnect')}
-                  </Button>
-                </SettingRow>
+                <BotAccountsList lang={lang} />
 
                 <SettingRow
                   icon={
@@ -624,7 +601,7 @@ export function SettingsView() {
                 {/* Lets the developer try bot features without a second Twitch account */}
                 <SettingRow icon={<Sparkles size={18} />} title={t(lang, 'settings.debugExampleBot')} description={t(lang, 'settings.exampleBotHint')}>
                   <Button variant="ghost" size="sm" onClick={() => rpc.invoke(Channels.TwitchBotSimulate).catch(() => undefined)}>
-                    {botConnected && botLogin === 'ExampleBot' ? t(lang, 'settings.disconnectExampleBot') : t(lang, 'settings.debugExampleBot')}
+                    {bots.some((b) => b.simulated) ? t(lang, 'settings.disconnectExampleBot') : t(lang, 'settings.debugExampleBot')}
                   </Button>
                 </SettingRow>
               </>

@@ -345,6 +345,8 @@ public sealed record CommandSequence
     public string? RewardId { get; init; }
     public string? ChatTrigger { get; init; }
     public int CooldownSeconds { get; init; }
+    /// <summary>Who sends this command's chat lines: null/"default", "broadcaster", "bot" (the Main bot) or "bot:login".</summary>
+    public string? SenderRole { get; init; }
     public List<SequenceStep> Steps { get; init; } = new();
     public List<ActionTrigger> Triggers { get; init; } = new();
 }
@@ -446,6 +448,14 @@ public sealed record ChatMessage
     public bool IsSubscriber { get; init; }
     public string Message { get; init; } = string.Empty;
     public string Timestamp { get; init; } = string.Empty;
+    /// <summary>The chat room this line was delivered to (Twitch's room-id tag).</summary>
+    public string? RoomId { get; init; }
+    /// <summary>The room the line was originally sent in (Twitch's source-room-id tag; shared chat only).</summary>
+    public string? SourceRoomId { get; init; }
+    /// <summary>Display name of the other channel, resolved by the host for shared chat markers.</summary>
+    public string? SourceChannel { get; init; }
+    /// <summary>True when the line came from the other channel's chat in a shared chat session.</summary>
+    public bool IsSharedChat { get; init; }
     /// <summary>Twitch's own send time (the tmi-sent-ts tag) in epoch milliseconds, or null when the line had no tag.</summary>
     public long? SentAtMs { get; init; }
     public IReadOnlyList<EmoteRange> Emotes { get; init; } = Array.Empty<EmoteRange>();
@@ -462,6 +472,42 @@ public enum ChatClearScope
     All,
 }
 
+/// <summary>A bot account added in the app, as saved in settings.json (its token is in its own vault file).</summary>
+public sealed record BotAccount
+{
+    public string Login { get; init; } = string.Empty;
+    /// <summary>Counts on the Top lists and the chatter count. Off by default: a bot is not a viewer.</summary>
+    public bool ShowOnLeaderboard { get; init; }
+}
+
+/// <summary>
+/// Adding a bot account. Phase: "idle", "starting" (asking Twitch for a code), "waiting" (the user types UserCode in the
+/// browser), "added" (Login connected) or "failed" (Error: device-failed, login-failed, expired, is-streamer,
+/// token-invalid; Detail has Twitch's own words). Cancelling goes back to "idle".
+/// </summary>
+public sealed record BotAuthState
+{
+    public string Phase { get; init; } = "idle";
+    public string UserCode { get; init; } = string.Empty;
+    public string VerificationUri { get; init; } = string.Empty;
+    public string Login { get; init; } = string.Empty;
+    public string Error { get; init; } = string.Empty;
+    public string Detail { get; init; } = string.Empty;
+    /// <summary>Added, but the streamer account is not connected yet, so the bot waits to join chat.</summary>
+    public bool WaitingForStreamer { get; init; }
+}
+
+/// <summary>One bot account as the app shows it.</summary>
+public sealed record BotAccountStatus
+{
+    public string Login { get; init; } = string.Empty;
+    public bool Connected { get; init; }
+    public bool IsMain { get; init; }
+    public bool ShowOnLeaderboard { get; init; }
+    /// <summary>The example bot for testing: it sends through the streamer's own connection.</summary>
+    public bool Simulated { get; init; }
+}
+
 /// <summary>A moderator action that removes messages already on the overlay.</summary>
 public sealed record ChatClear(ChatClearScope Scope, string? Id);
 
@@ -474,7 +520,12 @@ public sealed record ConnectionStatus
     public bool AuthRequired { get; init; }
     public bool BotAccountEnabled { get; init; }
     public bool BotConnected { get; init; }
+    /// <summary>The Main bot's login: it sends when a command just says "bot".</summary>
     public string BotLogin { get; init; } = string.Empty;
+    /// <summary>Every bot account added in the app, Main first.</summary>
+    public List<BotAccountStatus> Bots { get; init; } = new();
+    /// <summary>Where adding a bot stands (the code to type, or how it ended).</summary>
+    public BotAuthState BotAuth { get; init; } = new();
     public string PreferredChatSender { get; init; } = "bot";
     public string ActiveChatSender { get; init; } = "broadcaster";
     public string ActiveChatSenderLogin { get; init; } = string.Empty;

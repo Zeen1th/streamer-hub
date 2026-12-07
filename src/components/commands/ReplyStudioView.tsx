@@ -1,6 +1,6 @@
+import { SenderPicker } from './SenderPicker';
 import { useEffect, useState } from 'react';
 import {
-  AlertCircle,
   ArrowLeft,
   ChevronLeft,
   MessageSquare,
@@ -15,7 +15,6 @@ import type { AutoReply, ChatMessage, PermissionLevel } from '../../rpc/contract
 import { Channels } from '../../rpc/contracts';
 import { rpc } from '../../rpc';
 import { useAutoReplyStore } from '../../store/autoReplyStore';
-import { useConnectionStore } from '../../store/connectionStore';
 import { useLogStore } from '../../store/logStore';
 import { t } from '../../i18n/translations';
 import { evaluateRuleExecution, renderAutoReply } from '../../lib/autoReplyRules';
@@ -45,10 +44,6 @@ export function ReplyStudioView({
 }: ReplyStudioViewProps) {
   const update = useAutoReplyStore((s) => s.update);
   const remove = useAutoReplyStore((s) => s.remove);
-  const twitchChannel = useConnectionStore((s) => s.twitchChannel);
-  const botConnected = useConnectionStore((s) => s.botConnected);
-  const botLogin = useConnectionStore((s) => s.botLogin);
-  const activeChatSender = useConnectionStore((s) => s.activeChatSender);
   const [newTriggerInput, setNewTriggerInput] = useState('');
   const [testSent, setTestSent] = useState(false);
   const [testUser, setTestUser] = useState('viewer');
@@ -505,34 +500,8 @@ export function ReplyStudioView({
                         • {t(lang, 'autoReplies.whoRespondsHint')}
                       </span>
                     </div>
-                    {rule.senderRole === 'bot' && !botConnected && (
-                      <span className="text-[10px] text-amber-400 bg-amber-500/10 border border-amber-500/25 px-1.5 py-0.5 rounded flex items-center gap-1 font-mono">
-                        <AlertCircle size={11} />
-                        {t(lang, 'autoReplies.senderBotOffline')}
-                      </span>
-                    )}
                   </div>
-                  <SegmentedControl
-                    name={`reply-sender-role-${rule.id}`}
-                    value={rule.senderRole ?? 'default'}
-                    options={[
-                      {
-                        value: 'default',
-                        label: t(lang, 'autoReplies.senderDefault', {
-                          sender: activeChatSender === 'bot' ? (botLogin || 'Bot') : (twitchChannel || 'Streamer'),
-                        }),
-                      },
-                      {
-                        value: 'broadcaster',
-                        label: `${t(lang, 'autoReplies.senderBroadcaster')}${twitchChannel ? ` (@${twitchChannel})` : ''}`,
-                      },
-                      {
-                        value: 'bot',
-                        label: `${t(lang, 'autoReplies.senderBot')}${botLogin ? ` (@${botLogin})` : ''}`,
-                      },
-                    ]}
-                    onChange={(val) => update(rule.id, { senderRole: val as 'default' | 'bot' | 'broadcaster' })}
-                  />
+                  <SenderPicker lang={lang} value={rule.senderRole} onChange={(senderRole) => update(rule.id, { senderRole })} />
                 </div>
               )}
             </div>

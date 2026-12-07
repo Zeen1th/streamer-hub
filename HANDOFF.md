@@ -1,7 +1,7 @@
 # Streamer Hub: Technical & Architecture Handoff
  
-**Version:** `v0.4.32`  
-**New session? Start with section 6b** (where the last session ended), then 6c and 6a for the latest releases.  
+**Version:** `v0.4.32` (unreleased work on main: the first-chatter panel, see 6d)
+**New session? Start with section 6e** (shared chat, built but uncommitted as of its note), then 6d (first-chatter panel), 6b (where the last release session ended), 6c and 6a.  
 **Repository:** [Zeen1th/streamer-hub](https://github.com/Zeen1th/streamer-hub)  
 **Target Platform:** Windows 10/11 (64-bit), Microsoft WebView2 Runtime, OBS Studio 28+  
 
@@ -571,37 +571,106 @@ Released 2026-12-02 (commit `0c4064a`, tag `v0.4.32`, installer published by Git
 
 **Working rules this owner expects**: no AI attribution in commits; do not commit or ship until asked ("ship" = changelog entry in `src/lib/changelog.ts` EN + AR, bump `package.json`, `core/StreamerHub.csproj`, `Titlebar.tsx`, commit, tag, push both, check `gh release view`); check UI changes visually in the `vite` preview; Arabic text through files and python patch scripts, never bash heredocs; lucide icons, no emoji in the UI.
 
-## 6d. Twitch panel Extension: first-chatter board (built 2026-12-06, not released)
+## 6d. Twitch panel Extension: first-chatter board (deployed to Hosted Test 2026-12-06, paused before review)
 
 The board lives **inside Twitch** as a panel Extension under the player, not as an OBS overlay. Streamer Hub
-counts; a serverless Worker holds the data and pushes updates; the panel draws it.
+counts; a serverless backend holds the data and pushes updates; the panel draws it.
 
-- **Counting** (`src/lib/firstChatter.ts`, `statsStore`): the earliest counted chat line whose Twitch
-  `tmi-sent-ts` is at or after the stream's `started_at`, credited once per `started_at`. The app keeps a
-  10-minute chat buffer so a late live check still finds the real first, and credits nobody for a stream
-  that started before it was connected (`watchingSince`). Bots and the broadcaster never count. The "Start
-  new stream" button cannot mint a second first.
-- **Publishing** (`src/lib/firstBoardPublisher.ts`, `core/Panel/FirstBoardClient.cs`): the web asks the host
-  (channels `panel/status|create-code|publish|disconnect`); the host POSTs to the Worker with a 10-character
-  pairing code kept in the DPAPI vault (`panel-board.bin`), never in settings JSON. Publishes are debounced
-  5 s and happen after each new first, at boot, after "Reset everything" and after a backup restore.
-- **Worker** (`extension/worker`): `GET /board`, `GET/POST/DELETE /pair`, `POST /publish`, `DELETE /board`.
-  Verifies the Extension JWT, stores one board per channel in KV, publishes over PubSub. Secrets only in
-  Worker env.
-- **Extension** (`extension/`): `panel.html` (318×460, podium + rows, EN/AR RTL, unlinked/empty/stale states)
-  and `config.html` for pairing. Setup, review checklist and limits: `docs/extensions/README.md`.
-- **Settings**: Settings > Connections > "First-chatter board (Twitch panel)" — create code, publish now,
-  disconnect.
-- **Decision still open**: public Twitch release (review, listing, privacy policy) vs Hosted Test only. The
-  build is the same either way; review assets are release-only.
-- **Owner actions before it can be seen**: register the Extension in the Twitch console, deploy the Worker,
-  set `WORKER_URL` in `panel.js`/`config.js` and `FirstBoardClient.DefaultBaseUrl`, add test accounts.
-- After the final review: the stream key is Twitch's own `started_at` (`liveStartedAt`, see
-  `src/lib/streamCredit.ts`), so "Start new stream" can no longer credit the same stream twice; a channel
-  counts as linked only after the Worker acknowledges it (dry-run check, then an automatic publish); failed
-  publishes stay pending and retry with backoff; unpairing and rotation remove the public board.
-- Tests at the time of writing: 510/510 JS (`npm test`), host Debug build clean, Task2/Task4 C# suites pass
-  (the known flaky `test_edge_tts_william` still fails without the online TTS service).
+**Status right now:** built, committed as `ffb3834` and pushed to `main`; live in Twitch **Hosted Test**,
+paired with the owner's channel (`88528924`, login `zeen1_th`) and active as **Panel 2** (Panel 1 is
+"Your Gaming Profile"). The panel renders on the real channel page — verified with a seeded board. Not
+submitted for review, so no other streamer can see or use it yet.
+
+**Twitch side (console)**
+- Extension `cqogszi7msrgtfqqunh9ltakdydmzi`, version 0.0.1, Panel + Config views, panel height 460,
+  configuration "Custom/My Own Service" (identity and chat off).
+- Capabilities allowlists: `https://streamerhub-panel.pages.dev/` (URL fetching) and
+  `https://static-cdn.jtvnw.net/` (images). The first is mandatory: without it Twitch's CSP blocks the panel's
+  fetch and the panel only shows "Board unavailable".
+- Assets: `first-chatter.zip` uploaded from `extension/` (panel, config, panel-state, icon-100) with the
+  Pages URL baked in.
+
+**Backend**
+- **Cloudflare Pages Function** at `https://streamerhub-panel.pages.dev` (`extension/worker/pages`, KV binding
+  `PANEL_KV` = `4d1294ec395f4dde99f8a719ec3e9016`, secret `EXTENSION_SECRET` = the Extension's shared secret).
+- `*.workers.dev` is blocked at TLS level on this network (handshake failure from curl, PowerShell, Node and
+  Brave), which is why Pages is the deploy target. The unused Worker `streamerhub-panel` can be deleted.
+- Deploy/redeploy recipe: `docs/extensions/README.md` (Pages bakes secrets at deploy time; keep
+  `pages/assets` in sync with `src`).
+
+**Review package (ready, not submitted)**
+- `docs/extensions/privacy.html`, `terms.html` and `review-walkthrough.md` (what reviewers see, the two panel
+  states, how pairing works, sample-data disclosure, change log).
+- Hosted by GitHub Pages from `main:/docs` (`.nojekyll` added):
+  `https://zeen1th.github.io/streamer-hub/extensions/privacy.html` and `.../terms.html`.
+
+**Left to do, in order**
+1. Move the version to Local Test, paste the two policy URLs into Version Details → Save, then move back to
+   Hosted Test (the URLs are the last "Missing Information" item).
+2. Ship the app release that contains the feature (v0.4.33: changelog EN/AR, version bump, tag, push). The
+   walkthrough links the releases page, and real streamers need that build to pair.
+3. Right before submitting, seed a demo board on `zeen1_th` so reviewers see a populated panel.
+4. Paste `review-walkthrough.md` and the review-channel URL into Submit For Review (8–14 days).
+
+**Not proven yet:** a real live stream crediting its first chatter, and the PubSub instant update. Everything
+else (pairing, publish, panel render, allowlists, unlinked/empty states, EN/AR) is verified.
+
+**Environment note:** `RemoteDebuggingAllowed` was enabled under
+`HKLM\Software\Policies\BraveSoftware\Brave` so the owner's Brave could be driven over CDP on port 9222; remove
+it when browser automation is no longer needed. Ad-hoc CDP scripts were deleted.
+
+**How it works**
+- **Counting** (`src/lib/firstChatter.ts`, `src/lib/streamCredit.ts`, `statsStore`): the earliest counted chat
+  line whose Twitch `tmi-sent-ts` is at or after the stream's `started_at`, credited once per `started_at`. A
+  10-minute buffer means a late live check still finds the real first; a stream that started before the app was
+  connected credits nobody. Bots and the broadcaster never count. "Start new stream" cannot mint a second first.
+- **Publishing** (`src/lib/firstBoardPublisher.ts`, `src/lib/boardSender.ts`, `core/Panel/FirstBoardClient.cs`):
+  the web asks the host (`panel/status|create-code|publish|disconnect`); the host POSTs with the 10-character
+  pairing code kept in the DPAPI vault (`%APPDATA%\StreamerHub\panel-board.bin`), never in settings JSON.
+  Publishes are debounced 5 s, retried with backoff, and happen after each new first, at boot, after "Reset
+  everything" and after a backup restore.
+- **Settings**: Settings > Connections > "First-chatter board (Twitch panel)" — create code, check link,
+  publish now, disconnect.
+- **Extension** (`extension/`): `panel.html` (318×460, podium + rows, EN/AR RTL, unlinked/empty/stale states) and
+  `config.html` for pairing. Listing assets in `docs/extensions/assets/`.
+- Tests at the time of writing: 510/510 JS (`npm test`), `tsc` clean, host Debug build clean, Task2/Task4 C#
+  suites pass (the known flaky `test_edge_tts_william` still fails without the online TTS service).
+
+## 6e. Shared chat (built 2026-12-06, uncommitted at the time of writing)
+
+Twitch **Shared Chat** delivers the other channel's lines into the streamer's room with `room-id` (receiving room)
+and `source-room-id` (origin), plus `source-id`/`source-badges`. The parser ignored those tags, so the other
+channel's viewers could run commands, count in stats and even be credited as our first chatter.
+
+- **Detecting**: `TwitchPrivmsgParser` now reads `room-id` and `source-room-id`; `ChatMessage` carries `RoomId`,
+  `SourceRoomId`, `SourceChannel` and `IsSharedChat` (shared = both tags present and different). Same fields on the
+  TS side.
+- **Display-only in the app**: `src/App.tsx` skips shared lines for the chatter store, stats, perks/first-chatter,
+  counters, auto-replies/AI, sequences and votes. The OBS chat dock and the in-app Chat tab still show them; the
+  activity log still records them.
+- **Overlay**: two new per-overlay filter switches in `ChatOverlayFilterSettings` —
+  **Show shared chat** (`showSharedChat`, default on) and **Show the other channel's name**
+  (`showSharedSource`, default off). Both are applied by `applyChatFilters` (so the in-app preview and OBS agree)
+  and edited in Chat → overlay → Filters. The "via Channel" chip is rendered in `ChatMessageCard` with
+  `.co-shared` in `overlay.css`.
+- **Host**: `HostController` resolves the other channel's display name once per room id with
+  `CheckUserProfileAsync`, cached in `_sharedSourceNames` (best effort; a failed lookup is cached as empty). The
+  very first shared line of a session can arrive before that lookup finishes and shows no chip.
+- Settings survive the host round trip because the C# `ChatOverlaySettings` is `[JsonExtensionData]` passthrough.
+- Tests: parser in the Task2 suite (shared/own-room/plain lines), filters + normalization in
+  `chatOverlayFilters.test.mjs` and `chatOverlay.test.mjs`; JS suite 514/514 at the time of writing.
+- Not committed yet and no changelog entry until it ships.
+
+## 6f. Several bot accounts (built 2026-12-07, uncommitted at the time of writing)
+
+- **Host:** `HostController` keeps one `BotSlot` per bot (own `TwitchIrcClient`, own token in `%AppData%/bots/<login>.bin`). The old single `bot-token.bin` is moved to the bot's own file on first connect (`ConnectSavedBotsAsync`). `settings.json` has `bots` (`login`, `showOnLeaderboard`) and `mainBot`; the first bot added becomes Main, removing Main promotes the next.
+- **Sender values:** `default`, `broadcaster`, `bot` (= Main bot) and `bot:<login>` (one bot). `ResolveActiveChatSender` tries that bot, then Main, then any connected bot, then the example bot, then the streamer. Commands (`CommandSequence.senderRole`), prepared replies and AI replies all accept it; `SenderPicker.tsx` is the shared picker.
+- **Channels:** `twitch/bot-forget` takes `{ login }` (none = Main), new `twitch/bot-set-main` and `twitch/bot-set-leaderboard`. Status carries `bots[]`.
+- **Leaderboard:** a bot added in the app is no longer always hidden. Each bot has a Leaderboard switch (off by default); `connectionStore.hiddenBots` feeds `isIgnoredUser` in stats, Pulse, leaderboards and first chatter. Known bots (Nightbot etc.) stay hidden.
+- **Adding a bot:** Twitch device login signs in whoever is logged in to the browser, so the user switches to the bot account in the browser first. Adding the streamer account as a bot is refused with a message.
+- **Adding a bot in Settings** shows each step from `ConnectionStatus.botAuth` (starting, waiting with the code to type, added, failed with an error code). `twitch/bot-authorize-cancel` stops a login in progress or clears the finished message. Remove asks for confirmation (goes back after 6 s). An offline bot has Reconnect (`twitch/bot-reconnect`), which says its sign-in ran out when it is still offline after 12 s.
+- **Command test bar:** when the command has its own sender, the test bar shows that account ("@bot · this command") instead of the app-wide Bot / Host switch.
+- Not tested against real Twitch yet (only the browser mock and unit tests). Reconnect cannot be tried in the mock: mock bots are always online.
 
 ## 7. Where an earlier session ended (v0.4.8 to v0.4.13)
 

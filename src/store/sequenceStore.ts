@@ -119,6 +119,10 @@ interface SequenceState {
   handleWatchStreak(streak: TwitchWatchStreakEvent): Promise<boolean>;
 }
 
+/** Who sends a command's chat lines; undefined lets the host use the default sender. */
+const commandSender = (sequence: CommandSequence) =>
+  sequence.senderRole && sequence.senderRole !== 'default' ? sequence.senderRole : undefined;
+
 const persist = (sequence: CommandSequence) => {
   rpc.invoke(Channels.SequencesSave, { sequence }).catch(() => undefined);
 };
@@ -931,7 +935,7 @@ export const useSequenceStore = create<SequenceState>((set, get) => ({
 
       const sinks: SequenceExecutionSinks = {
         sendChatMessage: async (msg) => {
-          const res = await rpc.invoke(Channels.TwitchSendChatMessage, { message: msg });
+          const res = await rpc.invoke(Channels.TwitchSendChatMessage, { message: msg, senderRole: commandSender(seq) });
           return Boolean(res?.ok);
         },
         executeCounterAction: async (counterId: string, action: CounterAction) => {
@@ -1223,7 +1227,7 @@ export const useSequenceStore = create<SequenceState>((set, get) => ({
             messageTimeout: step.duelMessageTimeout,
             sinks: {
               sendChatMessage: async (msg) => {
-                await rpc.invoke(Channels.TwitchSendChatMessage, { message: msg });
+                await rpc.invoke(Channels.TwitchSendChatMessage, { message: msg, senderRole: commandSender(seq) });
                 return true;
               },
               smartModTimeout: async (target, duration, reason) => {

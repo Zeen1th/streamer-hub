@@ -1,4 +1,4 @@
-import type { CommandProfileData, ProfilesState, ActionKeybind, AiPollOptionDto, AutoReply, AutoReplySettings, ChannelPointsRedemption, ChatMessage, ChatOverlayInstance, ChatOverlaySettings, CommandSequence, CompressAlertPayload, ConnectionStatus, Counter, GenerateAiPollPayload, GenerateGamingQuestionPayload, PollState, RpcEnvelope, ShowOverlayClipRequest, ShowOverlayImagePayload, ShowOverlayVideoPayload, TwitchCategory, TwitchDashboardState, TwitchRewardInfo, TwitchSettings, VideoEndReason } from './contracts';
+import type { BotAccountStatus, BotAuthState, CommandProfileData, ProfilesState, ActionKeybind, AiPollOptionDto, AutoReply, AutoReplySettings, ChannelPointsRedemption, ChatMessage, ChatOverlayInstance, ChatOverlaySettings, CommandSequence, CompressAlertPayload, ConnectionStatus, Counter, GenerateAiPollPayload, GenerateGamingQuestionPayload, PollState, RpcEnvelope, ShowOverlayClipRequest, ShowOverlayImagePayload, ShowOverlayVideoPayload, TwitchCategory, TwitchDashboardState, TwitchRewardInfo, TwitchSettings, VideoEndReason } from './contracts';
 import { Channels, Events, PROTOCOL_VERSION } from './contracts';
 import type { Transport } from './transport';
 import { createDefaultChatOverlaySettings } from '../lib/chatOverlay';
@@ -141,6 +141,13 @@ export class MockHost {
   private isMaximized = false;
   private twitchConnected = true;
   private simulatedBot = false;
+  /** Bot accounts added in the preview (the first one stands in for a saved bot). */
+  private mockBots: Array<{ login: string; showOnLeaderboard: boolean }> = [{ login: 'mock_bot', showOnLeaderboard: false }];
+  private mainBot = 'mock_bot';
+  private botAuth: BotAuthState | undefined;
+  private botAuthTimer: ReturnType<typeof setTimeout> | null = null;
+  /** How long the pretend Twitch login takes (tests set it to 0). */
+  botAuthDelayMs = 2500;
   private dashboardLogin: string | null = null;
   private dashboardEnabled = false;
   /** Developer luck as dev-luck.json would say; the preview can change it. */
@@ -601,11 +608,61 @@ export class MockHost {
       case 'twitch/forget':
         this.respond(request, { ok: true });
         break;
-      case 'twitch/bot-authorize':
+      case 'twitch/bot-authorize': {
+        // The preview walks the same steps as the real login: a code to type, then the bot joins
+        this.botAuth = { phase: 'waiting', userCode: 'MOCK-2468', verificationUri: 'https://www.twitch.tv/activate', login: '', error: '', detail: '' };
+        this.emitStatus();
+        if (this.botAuthTimer) clearTimeout(this.botAuthTimer);
+        const finish = () => {
+          this.botAuthTimer = null;
+          let n = this.mockBots.length + 1;
+          while (this.mockBots.some((b) => b.login === `mock_bot_${n}`)) n++;
+          const login = `mock_bot_${n}`;
+          this.mockBots.push({ login, showOnLeaderboard: false });
+          if (!this.mockBots.some((b) => b.login === this.mainBot)) this.mainBot = this.mockBots[0].login;
+          this.botAuth = { phase: 'added', userCode: '', verificationUri: '', login, error: '', detail: '' };
+          this.emitStatus();
+        };
+        if (this.botAuthDelayMs <= 0) finish();
+        else this.botAuthTimer = setTimeout(finish, this.botAuthDelayMs);
         this.respond(request, { ok: true });
         break;
+      }
+      case Channels.TwitchBotAuthorizeCancel: {
+        if (this.botAuthTimer) clearTimeout(this.botAuthTimer);
+        this.botAuthTimer = null;
+        this.botAuth = undefined;
+        this.emitStatus();
+        this.respond(request, { ok: true });
+        break;
+      }
+      case Channels.TwitchBotReconnect: {
+        const login = (request.payload as { login: string }).login;
+        this.respond(request, { ok: this.mockBots.some((b) => b.login === login) });
+        break;
+      }
       case 'twitch/bot-forget': {
-        this.simulatedBot = false;
+        const login = (request.payload as { login?: string } | undefined)?.login;
+        if (!login || login === 'ExampleBot') this.simulatedBot = false;
+        if (login) {
+          this.mockBots = this.mockBots.filter((b) => b.login !== login);
+          if (this.mainBot === login) this.mainBot = this.mockBots[0]?.login ?? '';
+        }
+        this.emitStatus();
+        this.respond(request, { ok: true });
+        break;
+      }
+      case Channels.TwitchBotSetMain: {
+        const login = (request.payload as { login: string }).login;
+        const ok = this.mockBots.some((b) => b.login === login);
+        if (ok) this.mainBot = login;
+        this.emitStatus();
+        this.respond(request, { ok });
+        break;
+      }
+      case Channels.TwitchBotSetLeaderboard: {
+        const { login, show } = request.payload as { login: string; show: boolean };
+        this.mockBots = this.mockBots.map((b) => (b.login === login ? { ...b, showOnLeaderboard: show } : b));
         this.emitStatus();
         this.respond(request, { ok: true });
         break;
@@ -637,13 +694,8 @@ export class MockHost {
       }
       case Channels.TwitchSendChatMessage: {
         const st = this.status();
-        const payload = request.payload as { message?: string; senderRole?: 'bot' | 'broadcaster' } | undefined;
-        const effectiveSender = payload?.senderRole && (payload.senderRole === 'bot' || payload.senderRole === 'broadcaster')
-          ? payload.senderRole
-          : st.activeChatSender;
-        const effectiveLogin = effectiveSender === 'bot'
-          ? (st.botLogin || 'ExampleBot')
-          : (st.twitchChannel || 'Streamer');
+        const payload = request.payload as { message?: string; senderRole?: string } | undefined;
+        const { role: effectiveSender, login: effectiveLogin } = this.resolveSender(payload?.senderRole, st);
         if (this.twitchConnected && payload?.message) {
           const isBroadcaster = effectiveSender === 'broadcaster';
           const msg: ChatMessage = {
@@ -705,13 +757,7 @@ export class MockHost {
         const shouldSend = payload.send !== false;
         const generatedMessage = `[AI Reply] Response to: ${payload.message.message}`;
         const requestedSender = payload.senderRole ?? (rule?.senderRole && rule.senderRole !== 'default' ? rule.senderRole : undefined);
-        const effectiveSender = requestedSender && (requestedSender === 'bot' || requestedSender === 'broadcaster')
-          ? requestedSender
-          : st.activeChatSender;
-        const senderRole = effectiveSender === 'bot' && !st.botConnected ? 'broadcaster' : effectiveSender;
-        const senderLogin = senderRole === 'bot'
-          ? (st.botLogin || 'ExampleBot')
-          : (st.twitchChannel || 'Streamer');
+        const { role: senderRole, login: senderLogin } = this.resolveSender(requestedSender, st);
 
         if (shouldSend && this.twitchConnected) {
           const isBroadcaster = senderRole === 'broadcaster';
@@ -1313,11 +1359,31 @@ export class MockHost {
     this.emit({ v: PROTOCOL_VERSION, id: crypto.randomUUID(), kind: 'event', channel, payload });
   }
 
+  /** The account a send goes out as: one bot by login, the Main bot, then the streamer. */
+  private resolveSender(requested: string | undefined, st: ConnectionStatus): { role: 'bot' | 'broadcaster'; login: string } {
+    const role = requested === 'bot' || requested === 'broadcaster' || requested?.startsWith('bot:') ? requested : st.activeChatSender;
+    if (role !== 'broadcaster' && st.botConnected) {
+      const wanted = role?.startsWith('bot:') ? role.slice(4) : null;
+      const pick = (st.bots ?? []).find((b) => b.connected && b.login === wanted) ?? (st.bots ?? []).find((b) => b.connected && b.isMain) ?? (st.bots ?? []).find((b) => b.connected);
+      if (pick) return { role: 'bot', login: pick.login };
+    }
+    return { role: 'broadcaster', login: st.twitchChannel || 'Streamer' };
+  }
+
   private status(): ConnectionStatus {
     const settings = this.loadSettings();
     const botEnabled = settings.botAccountEnabled ?? false;
-    const botConnected = (botEnabled && this.twitchConnected) || this.simulatedBot;
-    const botLogin = this.simulatedBot ? 'ExampleBot' : (botConnected ? 'mock_bot' : '');
+    const bots: BotAccountStatus[] = botEnabled
+      ? this.mockBots.map((b) => ({ login: b.login, connected: this.twitchConnected, isMain: b.login === this.mainBot, showOnLeaderboard: b.showOnLeaderboard }))
+      : [];
+    bots.sort((a, b) => Number(b.isMain) - Number(a.isMain));
+    // The example bot stands in front while it is on, as the preview always did
+    if (this.simulatedBot) {
+      bots.forEach((b) => { b.isMain = false; });
+      bots.unshift({ login: 'ExampleBot', connected: true, isMain: true, showOnLeaderboard: false, simulated: true });
+    }
+    const botConnected = bots.some((b) => b.connected);
+    const botLogin = bots.find((b) => b.isMain)?.login ?? '';
     const preferredSender = settings.preferredChatSender ?? 'bot';
     const activeSender = preferredSender === 'bot' && botConnected ? 'bot' : 'broadcaster';
     return {
@@ -1329,6 +1395,8 @@ export class MockHost {
       botAccountEnabled: botEnabled || this.simulatedBot,
       botConnected,
       botLogin,
+      bots,
+      botAuth: this.botAuth,
       preferredChatSender: preferredSender,
       activeChatSender: activeSender,
       activeChatSenderLogin: activeSender === 'bot' ? (botLogin || 'ExampleBot') : (this.twitchConnected ? 'mock_channel' : 'Streamer'),

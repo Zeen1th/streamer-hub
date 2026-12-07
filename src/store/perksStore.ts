@@ -126,8 +126,8 @@ export const usePerksStore = create<PerksStoreState>((set, get) => {
     onChatMessage: (message) => {
       const { perks, liveStream } = get();
       const broadcaster = useConnectionStore.getState().twitchChannel?.replace(/^#+/, '');
-      const botLogin = useConnectionStore.getState().botLogin;
-      const first = firstChatterFrom(perks, message, liveStream, Date.now(), (login) => isIgnoredUser(login, broadcaster, botLogin));
+      const hiddenBots = useConnectionStore.getState().hiddenBots;
+      const first = firstChatterFrom(perks, message, liveStream, Date.now(), (login) => isIgnoredUser(login, broadcaster, ...hiddenBots));
       if (!first) return;
       commit({ ...perks, updatedAt: Date.now(), firstChatter: first });
       log('trigger', `First chatter of the stream: ${first.displayName}`);

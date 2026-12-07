@@ -4,6 +4,16 @@ A Twitch **panel** (the area under the player) that ranks viewers by how often t
 chat after a stream went live. Streamer Hub counts the firsts; this folder holds the extension and the small
 backend it talks to.
 
+## Current deployment (2026-12-06, paused before review)
+
+- Backend: `https://streamerhub-panel.pages.dev` (Cloudflare Pages Function; the Workers deployment exists but
+  `*.workers.dev` is blocked on this network).
+- Twitch: version 0.0.1 in **Hosted Test**, paired on the owner's channel (`zeen1_th`) and active as Panel 2.
+- Review package: [`privacy.html`](privacy.html), [`terms.html`](terms.html), [`review-walkthrough.md`](review-walkthrough.md),
+  hosted at `https://zeen1th.github.io/streamer-hub/extensions/privacy.html` and `.../terms.html`.
+- Not submitted. Still needed: the two policy URLs in Version Details, an app release that contains the
+  feature, and a seeded demo board before submitting.
+
 ```
 extension/
   panel.html|css|js|state.js   the panel viewers see (318 x 460)

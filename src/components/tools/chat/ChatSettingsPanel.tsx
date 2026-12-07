@@ -1071,6 +1071,20 @@ export function ChatSettingsPanel({ selectedPart }: ChatSettingsPanelProps) {
               checked={settings.filters.hideCommands}
               onChange={(hideCommands) => patch({ filters: { hideCommands } })}
             />
+            <ToggleRow
+              label={t(lang, 'chat.showSharedChat')}
+              hint={t(lang, 'chat.showSharedChatHint')}
+              checked={settings.filters.showSharedChat}
+              onChange={(showSharedChat) => patch({ filters: { showSharedChat } })}
+            />
+            {settings.filters.showSharedChat && (
+              <ToggleRow
+                label={t(lang, 'chat.showSharedSource')}
+                hint={t(lang, 'chat.showSharedSourceHint')}
+                checked={settings.filters.showSharedSource}
+                onChange={(showSharedSource) => patch({ filters: { showSharedSource } })}
+              />
+            )}
             <FeatureDemoButton feature="always_show" lang={lang} className="-mb-1 self-start" />
             <ListEditor
               label={t(lang, 'chat.alwaysShowMessages')}

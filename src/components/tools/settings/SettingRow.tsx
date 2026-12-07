@@ -17,7 +17,7 @@ export function SettingGroup({ title, children }: { title?: string; children: Re
 
 interface SettingRowProps {
   icon?: ReactNode;
-  title: string;
+  title: ReactNode;
   description?: ReactNode;
   /** The switch, button or value shown at the far end. */
   children?: ReactNode;

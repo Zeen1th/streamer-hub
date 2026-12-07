@@ -54,6 +54,10 @@ public sealed class SettingsStore : IDisposable
         public ObsSettings Obs { get; init; } = new();
         public string Language { get; init; } = string.Empty;
         public bool BotAccountEnabled { get; init; }
+        /// <summary>Every bot account added in the app. Tokens are not here: each has its own vault file.</summary>
+        public List<BotAccount> Bots { get; init; } = new();
+        /// <summary>Login of the bot that sends when a command just says "bot".</summary>
+        public string MainBot { get; init; } = string.Empty;
         public string PreferredChatSender { get; init; } = "bot";
         public bool StartupEnabled { get; init; } = true;
         public bool? CloseToTray { get; init; }
@@ -466,6 +470,77 @@ public sealed class SettingsStore : IDisposable
         ScheduleSave();
     }
 
+    public IReadOnlyList<BotAccount> Bots
+    {
+        get { lock (_lock) return _document.Bots.ToList(); }
+    }
+
+    /// <summary>The Main bot's login, or the first bot's when none is marked (empty with no bots).</summary>
+    public string MainBot
+    {
+        get
+        {
+            lock (_lock)
+            {
+                var bots = _document.Bots;
+                if (bots.Any(b => string.Equals(b.Login, _document.MainBot, StringComparison.OrdinalIgnoreCase))) return _document.MainBot;
+                return bots.Count > 0 ? bots[0].Login : string.Empty;
+            }
+        }
+    }
+
+    /// <summary>Adds a bot (hidden from the leaderboard) or keeps the one already there. The first bot becomes Main.</summary>
+    public void AddBot(string login)
+    {
+        var key = (login ?? string.Empty).Trim().TrimStart('@').ToLowerInvariant();
+        if (key.Length == 0) return;
+        lock (_lock)
+        {
+            if (_document.Bots.Any(b => string.Equals(b.Login, key, StringComparison.OrdinalIgnoreCase))) return;
+            var bots = _document.Bots.Append(new BotAccount { Login = key }).ToList();
+            var main = bots.Any(b => string.Equals(b.Login, _document.MainBot, StringComparison.OrdinalIgnoreCase)) ? _document.MainBot : key;
+            _document = _document with { Bots = bots, MainBot = main };
+        }
+        ScheduleSave();
+    }
+
+    public void RemoveBot(string login)
+    {
+        lock (_lock)
+        {
+            var bots = _document.Bots.Where(b => !string.Equals(b.Login, login, StringComparison.OrdinalIgnoreCase)).ToList();
+            var main = string.Equals(_document.MainBot, login, StringComparison.OrdinalIgnoreCase) ? (bots.FirstOrDefault()?.Login ?? string.Empty) : _document.MainBot;
+            _document = _document with { Bots = bots, MainBot = main };
+        }
+        ScheduleSave();
+    }
+
+    public bool SetMainBot(string login)
+    {
+        lock (_lock)
+        {
+            var bot = _document.Bots.FirstOrDefault(b => string.Equals(b.Login, login, StringComparison.OrdinalIgnoreCase));
+            if (bot is null) return false;
+            _document = _document with { MainBot = bot.Login };
+        }
+        ScheduleSave();
+        return true;
+    }
+
+    public bool SetBotShowOnLeaderboard(string login, bool show)
+    {
+        lock (_lock)
+        {
+            if (!_document.Bots.Any(b => string.Equals(b.Login, login, StringComparison.OrdinalIgnoreCase))) return false;
+            var bots = _document.Bots
+                .Select(b => string.Equals(b.Login, login, StringComparison.OrdinalIgnoreCase) ? b with { ShowOnLeaderboard = show } : b)
+                .ToList();
+            _document = _document with { Bots = bots };
+        }
+        ScheduleSave();
+        return true;
+    }
+
     public string PreferredChatSender
     {
         get { lock (_lock) return string.IsNullOrWhiteSpace(_document.PreferredChatSender) ? "bot" : _document.PreferredChatSender; }
@@ -729,6 +804,8 @@ public sealed class SettingsStore : IDisposable
                     Twitch = old.Twitch,
                     Obs = old.Obs,
                     BotAccountEnabled = old.BotAccountEnabled,
+                    Bots = old.Bots,
+                    MainBot = old.MainBot,
                     PreferredChatSender = old.PreferredChatSender,
                     Language = old.Language,
                     Window = old.Window,

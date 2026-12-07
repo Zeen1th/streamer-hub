@@ -265,7 +265,8 @@ public sealed class HostController : IDisposable
     private readonly ObsFileWriter _obs = new();
     private readonly ObsWebSocketClient _obsWs = new();
     private readonly TokenVault _tokens;
-    private readonly TokenVault _botTokens;
+    /// <summary>Where the one bot account of older versions kept its token. Moved to the bot's own file on first connect.</summary>
+    private readonly TokenVault _legacyBotTokens;
     private readonly SecretVault _openRouterKey;
     private readonly SecretVault _groqKey;
     private readonly FirstBoardClient _firstBoard;
@@ -316,7 +317,17 @@ public sealed class HostController : IDisposable
     private readonly List<TwitchGiftEvent> _recentGifts = new();
     private ChatCommandProcessor? _chatCommandsInstance;
     private ChatCommandProcessor _chatCommands => _chatCommandsInstance ??= new ChatCommandProcessor(_twitch, ResolveKnownTarget, () => Lang == "ar");
-    private readonly ITwitchClient _botTwitch = new TwitchIrcClient();
+    /// <summary>One chat connection per bot account added in the app, by login.</summary>
+    private readonly Dictionary<string, BotSlot> _bots = new(StringComparer.OrdinalIgnoreCase);
+    private readonly object _botsLock = new();
+
+    private sealed class BotSlot
+    {
+        public required string Login { get; init; }
+        public required TokenVault Tokens { get; init; }
+        public ITwitchClient Client { get; } = new TwitchIrcClient();
+        public bool Connected => Client.State == TwitchState.Connected;
+    }
     private readonly TwitchEventSubClient _eventSub = new();
     private readonly WindowsMicController _micController = new();
     private readonly SoundEffectPlayer _soundPlayer = new();
@@ -326,6 +337,8 @@ public sealed class HostController : IDisposable
     private readonly Dictionary<string, DateTime> _seenRaids = new(StringComparer.OrdinalIgnoreCase);
     private readonly object _seenRaidsLock = new();
     private readonly TwitchUserProfileCache _twitchUserProfiles = new();
+    /// <summary>Shared chat: other channel's room id to its display name (empty when it could not be resolved).</summary>
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> _sharedSourceNames = new(StringComparer.Ordinal);
     private readonly List<string> _recentGamingQuestions = new();
     private readonly object _recentGamingQuestionsLock = new();
 
@@ -442,6 +455,8 @@ public sealed class HostController : IDisposable
     private volatile bool _authRequired;
     private int _authorizeInProgress;
     private int _botAuthorizeInProgress;
+    private CancellationTokenSource? _botAuthCts;
+    private BotAuthState _botAuth = new();
     private string _twitchChannel = string.Empty;
     private TwitchDashboardWindow? _dashboard;
     private readonly SemaphoreSlim _leadRestoreGate = new(1, 1);
@@ -451,7 +466,8 @@ public sealed class HostController : IDisposable
 
     private static string DashboardFolder =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "StreamerHub", "TwitchDashboard");
-    private string _botLogin = string.Empty;
+    /// <summary>Login of the example bot while it is on (it sends through the streamer's own connection).</summary>
+    private string _simulatedBotLogin = string.Empty;
     private bool _botSimulated;
     private int _chatBurst;
     private DateTime _chatWindow = DateTime.UtcNow;
@@ -476,7 +492,7 @@ public sealed class HostController : IDisposable
         _perks = new PerksStore(appData);
         _chatOverlay = new ChatOverlayHostBridge(settings, chatOverlayServer);
         _tokens = new TokenVault(Path.Combine(appData, "token.bin"));
-        _botTokens = new TokenVault(Path.Combine(appData, "bot-token.bin"));
+        _legacyBotTokens = new TokenVault(Path.Combine(appData, "bot-token.bin"));
         _openRouterKey = new SecretVault(Path.Combine(appData, "openrouter-key.bin"));
         _groqKey = new SecretVault(Path.Combine(appData, "groq-key.bin"));
         _firstBoard = new FirstBoardClient(new SecretVault(Path.Combine(appData, "panel-board.bin")), UpdateHttp);
@@ -488,7 +504,7 @@ public sealed class HostController : IDisposable
         Directory.CreateDirectory(Path.GetDirectoryName(_logPath)!);
         RegisterHandlers();
         WireTwitch();
-        WireBotState();
+        foreach (var bot in _settings.Bots) GetOrCreateBotSlot(bot.Login);
         RefreshKeybinds();
         LoadRecentGamingQuestions();
         chatOverlayServer.ChatSendRequested += async msg => await HandleChatInputAsync(msg).ConfigureAwait(false);
@@ -837,8 +853,7 @@ public sealed class HostController : IDisposable
             _tokens.Delete();
             _eventSub.Disconnect();
             _twitch.Disconnect();
-            _botTwitch.Disconnect();
-            _botLogin = string.Empty;
+            DisconnectAllBots();
             _twitchChannel = string.Empty;
             _authRequired = true;
             Log("system", CoreStrings.L(Lang, "login-forgotten"));
@@ -850,14 +865,45 @@ public sealed class HostController : IDisposable
             _ = Task.Run(async () => await TriggerBotAuthorizeAsync().ConfigureAwait(false));
             return Task.FromResult<object?>(new { ok = true });
         });
-        _dispatcher.Register(Channels.TwitchBotForget, (_, _) =>
+        _dispatcher.Register(Channels.TwitchBotForget, (payload, _) =>
         {
-            _botSimulated = false;
-            _botTokens.Delete();
-            _botTwitch.Disconnect();
-            _botLogin = string.Empty;
+            // No login = the Main bot (what older pages send)
+            var login = ReadLogin(payload);
+            if (string.IsNullOrWhiteSpace(login)) login = _botSimulated && _bots.Count == 0 ? _simulatedBotLogin : _settings.MainBot;
+            RemoveBot(login);
             EmitStatus();
             return Task.FromResult<object?>(new { ok = true });
+        });
+        _dispatcher.Register(Channels.TwitchBotAuthorizeCancel, (_, _) =>
+        {
+            try { _botAuthCts?.Cancel(); } catch (ObjectDisposedException) { }
+            SetBotAuth(new BotAuthState());
+            return Task.FromResult<object?>(new { ok = true });
+        });
+        _dispatcher.Register(Channels.TwitchBotReconnect, (payload, _) =>
+        {
+            var login = ReadLogin(payload);
+            BotSlot? slot;
+            lock (_botsLock) _bots.TryGetValue(login, out slot);
+            var tokens = slot?.Tokens.Load();
+            if (slot is null || tokens is null) return Task.FromResult<object?>(new { ok = false, error = "token-invalid" });
+            slot.Client.Disconnect();
+            Task.Run(() => ConnectBotWithTokensAsync(tokens));
+            return Task.FromResult<object?>(new { ok = true });
+        });
+        _dispatcher.Register(Channels.TwitchBotSetMain, (payload, _) =>
+        {
+            var ok = _settings.SetMainBot(ReadLogin(payload));
+            EmitStatus();
+            return Task.FromResult<object?>(new { ok });
+        });
+        _dispatcher.Register(Channels.TwitchBotSetLeaderboard, (payload, _) =>
+        {
+            var show = payload.HasValue && payload.Value.ValueKind == JsonValueKind.Object
+                && payload.Value.TryGetProperty("show", out var showProp) && showProp.ValueKind == JsonValueKind.True;
+            var ok = _settings.SetBotShowOnLeaderboard(ReadLogin(payload), show);
+            EmitStatus();
+            return Task.FromResult<object?>(new { ok });
         });
         _dispatcher.Register(Channels.TwitchBotSimulate, (payload, _) =>
         {
@@ -874,19 +920,16 @@ public sealed class HostController : IDisposable
             _botSimulated = enable ?? !_botSimulated;
             if (_botSimulated)
             {
-                _botLogin = !string.IsNullOrWhiteSpace(login) ? login : "ExampleBot";
+                _simulatedBotLogin = !string.IsNullOrWhiteSpace(login) ? login.Trim() : "ExampleBot";
                 _settings.SetBotAccountEnabled(true);
             }
             else
             {
-                if (_botTwitch.State != TwitchState.Connected)
-                {
-                    _botLogin = string.Empty;
-                }
+                _simulatedBotLogin = string.Empty;
             }
             _settings.Flush();
             EmitStatus();
-            return Task.FromResult<object?>(new { ok = true, simulated = _botSimulated, botLogin = _botLogin });
+            return Task.FromResult<object?>(new { ok = true, simulated = _botSimulated, botLogin = _botSimulated ? _simulatedBotLogin : _settings.MainBot });
         });
         _dispatcher.Register(Channels.SettingsGetState, (_, _) =>
             Task.FromResult<object?>(new { twitch = _settings.Twitch, language = _settings.Language, botAccountEnabled = _settings.BotAccountEnabled, preferredChatSender = _settings.PreferredChatSender, startupEnabled = _settings.StartupEnabled, closeToTray = _settings.CloseToTray ?? true, recovery = _settings.TakeRecoveryNotice() }));
@@ -1134,10 +1177,9 @@ public sealed class HostController : IDisposable
                 _settings.SetBotAccountEnabled(request.BotAccountEnabled.Value);
                 if (request.BotAccountEnabled.Value)
                 {
-                    var botTokens = _botTokens.Load();
-                    if (botTokens is not null && !string.IsNullOrWhiteSpace(_twitchChannel)) Task.Run(() => ConnectBotWithTokensAsync(botTokens));
+                    if (!string.IsNullOrWhiteSpace(_twitchChannel)) Task.Run(() => ConnectSavedBotsAsync());
                 }
-                else _botTwitch.Disconnect();
+                else DisconnectAllBots();
             }
             EmitStatus();
             return Task.FromResult<object?>(new { ok = true });
@@ -1220,7 +1262,7 @@ public sealed class HostController : IDisposable
                     ThenType = c.ThenType is "instructions" or "static_reply" or "ignore" ? c.ThenType : "instructions",
                     ThenValue = c.ThenValue?.Trim() ?? string.Empty,
                 }).ToList() ?? new(),
-                SenderRole = request.Rule.SenderRole is "bot" or "broadcaster" ? request.Rule.SenderRole : "default",
+                SenderRole = IsSenderRole(request.Rule.SenderRole) ? request.Rule.SenderRole!.Trim().ToLowerInvariant() : "default",
                 ChannelPointsRewardId = request.Rule.ChannelPointsRewardId?.Trim() ?? string.Empty,
                 ChannelPointsRewardTitle = request.Rule.ChannelPointsRewardTitle?.Trim() ?? string.Empty,
             });
@@ -1751,9 +1793,9 @@ public sealed class HostController : IDisposable
                     : rule.AiInstructions;
                 var model = string.IsNullOrWhiteSpace(rule.AiModel) ? "llama-3.1-8b-instant" : rule.AiModel;
                 var maxTokens = rule.AiMaxTokens > 0 ? rule.AiMaxTokens : 120;
-                var targetSender = !string.IsNullOrWhiteSpace(request.SenderRole) && request.SenderRole is "bot" or "broadcaster"
+                var targetSender = IsSenderRole(request.SenderRole)
                     ? request.SenderRole
-                    : (!string.IsNullOrWhiteSpace(rule.SenderRole) && rule.SenderRole is "bot" or "broadcaster" ? rule.SenderRole : null);
+                    : (IsSenderRole(rule.SenderRole) ? rule.SenderRole : null);
                 var (_, senderRole, senderLogin) = ResolveActiveChatSender(targetSender);
                 var effectiveAgentName = !string.IsNullOrWhiteSpace(rule.AgentName)
                     ? rule.AgentName
@@ -2323,6 +2365,29 @@ public sealed class HostController : IDisposable
         }
     }
 
+    /// <summary>
+    /// Display name of the other channel in a Twitch Shared Chat line, resolved once per room id and cached.
+    /// Null when unknown; a failed lookup is cached as empty so chat is never held up by repeated requests.
+    /// </summary>
+    private async Task<string?> ResolveSharedSourceAsync(string roomId)
+    {
+        if (string.IsNullOrWhiteSpace(roomId)) return null;
+        try
+        {
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(_shutdown);
+            cts.CancelAfter(TimeSpan.FromSeconds(5));
+            var profile = await _twitch.CheckUserProfileAsync(roomId, cts.Token).ConfigureAwait(false);
+            var name = profile.Ok ? (profile.DisplayName ?? profile.Login) : null;
+            _sharedSourceNames[roomId] = name ?? string.Empty;
+            return name;
+        }
+        catch
+        {
+            _sharedSourceNames[roomId] = string.Empty;
+            return null;
+        }
+    }
+
     private async Task PublishChatOverlayMessageAsync(ChatMessage message)
     {
         try
@@ -2357,17 +2422,30 @@ public sealed class HostController : IDisposable
         {
             if (!AllowChatRelay()) return;
             var publishedMessage = message;
+            // Shared chat: attach the other channel's name once it has been resolved (cached per room)
+            if (message.IsSharedChat && !string.IsNullOrWhiteSpace(message.SourceRoomId))
+            {
+                if (_sharedSourceNames.TryGetValue(message.SourceRoomId, out var sharedName) && !string.IsNullOrEmpty(sharedName))
+                {
+                    publishedMessage = message with { SourceChannel = sharedName };
+                }
+                else
+                {
+                    _ = ResolveSharedSourceAsync(message.SourceRoomId);
+                }
+            }
             if (!string.IsNullOrWhiteSpace(message.UserId) && _twitchUserProfiles.TryGet(message.UserId, out var avatarUrl))
             {
-                publishedMessage = message with { AvatarUrl = avatarUrl };
+                publishedMessage = publishedMessage with { AvatarUrl = avatarUrl };
             }
 
             var senderLogin = (message.UserLogin ?? message.Username ?? string.Empty).ToLowerInvariant();
+            var isOwnBot = IsOwnBotLogin(senderLogin);
             var isHostCandidate = message.IsBroadcaster ||
                 string.Equals(senderLogin, _twitchChannel?.ToLowerInvariant(), StringComparison.OrdinalIgnoreCase) ||
-                (!string.IsNullOrWhiteSpace(_botLogin) && string.Equals(senderLogin, _botLogin.ToLowerInvariant(), StringComparison.OrdinalIgnoreCase));
+                isOwnBot;
 
-            if (isHostCandidate && _echoTracker.IsEchoAndConsume(senderLogin, message.Message ?? string.Empty, _twitchChannel, _botLogin))
+            if (isHostCandidate && _echoTracker.IsEchoAndConsume(senderLogin, message.Message ?? string.Empty, _twitchChannel, isOwnBot ? senderLogin : _settings.MainBot))
             {
                 if (!string.IsNullOrWhiteSpace(publishedMessage.UserId))
                 {
@@ -2565,21 +2643,6 @@ public sealed class HostController : IDisposable
             Log("system", "Automatic Twitch token refresh on HTTP 401 succeeded.");
             return updatedTokens.AccessToken;
         };
-        _botTwitch.TokenRefreshRequested = async () =>
-        {
-            var tokens = _botTokens.Load();
-            if (tokens is null || string.IsNullOrWhiteSpace(tokens.RefreshToken)) return null;
-            var refreshed = await TwitchAuth.RefreshAsync(TwitchConstants.ClientId, string.Empty, tokens.RefreshToken).ConfigureAwait(false);
-            if (refreshed is null)
-            {
-                Log("system", "Automatic Bot token refresh on HTTP 401 failed.");
-                return null;
-            }
-            var updatedTokens = refreshed with { Login = tokens.Login };
-            _botTokens.Save(updatedTokens);
-            Log("system", "Automatic Bot token refresh on HTTP 401 succeeded.");
-            return updatedTokens.AccessToken;
-        };
     }
 
     private void HandleRaid(TwitchRaidEvent raid)
@@ -2615,13 +2678,130 @@ public sealed class HostController : IDisposable
         }
     }
 
-    private void WireBotState()
+    /// <summary>The bot's slot, made (with its own vault file and chat connection) the first time it is needed.</summary>
+    private BotSlot GetOrCreateBotSlot(string login)
     {
-        _botTwitch.StateChanged += state =>
+        var key = login.Trim().TrimStart('@').ToLowerInvariant();
+        lock (_botsLock)
         {
-            if (state == TwitchState.AuthFailed) Log("system", "BOT ACCOUNT AUTHENTICATION FAILED");
-            EmitStatus();
-        };
+            if (_bots.TryGetValue(key, out var existing)) return existing;
+            var slot = new BotSlot { Login = key, Tokens = new TokenVault(Path.Combine(_appData, "bots", key + ".bin")) };
+            slot.Client.StateChanged += state =>
+            {
+                if (state == TwitchState.AuthFailed) Log("system", $"BOT ACCOUNT @{key} AUTHENTICATION FAILED");
+                EmitStatus();
+            };
+            slot.Client.TokenRefreshRequested = async () =>
+            {
+                var tokens = slot.Tokens.Load();
+                if (tokens is null || string.IsNullOrWhiteSpace(tokens.RefreshToken)) return null;
+                var refreshed = await TwitchAuth.RefreshAsync(TwitchConstants.ClientId, string.Empty, tokens.RefreshToken).ConfigureAwait(false);
+                if (refreshed is null)
+                {
+                    Log("system", $"Automatic token refresh for bot @{key} on HTTP 401 failed.");
+                    return null;
+                }
+                var updatedTokens = refreshed with { Login = tokens.Login };
+                slot.Tokens.Save(updatedTokens);
+                Log("system", $"Automatic token refresh for bot @{key} on HTTP 401 succeeded.");
+                return updatedTokens.AccessToken;
+            };
+            _bots[key] = slot;
+            return slot;
+        }
+    }
+
+    private List<BotSlot> BotSlots()
+    {
+        lock (_botsLock) return _bots.Values.ToList();
+    }
+
+    private bool IsOwnBotLogin(string? login)
+    {
+        if (string.IsNullOrWhiteSpace(login)) return false;
+        var key = login.Trim().TrimStart('@');
+        if (_botSimulated && string.Equals(key, _simulatedBotLogin, StringComparison.OrdinalIgnoreCase)) return true;
+        lock (_botsLock) return _bots.ContainsKey(key);
+    }
+
+    /// <summary>"bot", "broadcaster" or "bot:login" (one bot in particular).</summary>
+    private static bool IsSenderRole(string? role)
+    {
+        var value = role?.Trim().ToLowerInvariant();
+        return value is "bot" or "broadcaster" || (value is not null && value.StartsWith("bot:", StringComparison.Ordinal) && value.Length > 4);
+    }
+
+    private static string ReadLogin(JsonElement? payload)
+    {
+        if (payload.HasValue && payload.Value.ValueKind == JsonValueKind.Object
+            && payload.Value.TryGetProperty("login", out var loginProp) && loginProp.ValueKind == JsonValueKind.String)
+            return (loginProp.GetString() ?? string.Empty).Trim().TrimStart('@');
+        return string.Empty;
+    }
+
+    private void DisconnectAllBots()
+    {
+        foreach (var slot in BotSlots()) slot.Client.Disconnect();
+    }
+
+    /// <summary>Disconnects the bot, deletes its token and takes it off the list. The next bot becomes Main.</summary>
+    private void RemoveBot(string login)
+    {
+        if (string.IsNullOrWhiteSpace(login)) return;
+        if (_botSimulated && string.Equals(login, _simulatedBotLogin, StringComparison.OrdinalIgnoreCase))
+        {
+            _botSimulated = false;
+            _simulatedBotLogin = string.Empty;
+            return;
+        }
+        BotSlot? slot;
+        lock (_botsLock) _bots.Remove(login, out slot);
+        if (slot is not null)
+        {
+            slot.Client.Disconnect();
+            slot.Tokens.Delete();
+            _ = slot.Client.DisposeAsync().AsTask();
+            Log("system", $"BOT ACCOUNT @{slot.Login} REMOVED");
+        }
+        _settings.RemoveBot(login);
+    }
+
+    /// <summary>Connects every saved bot, and moves the single bot of older versions to its own file.</summary>
+    private async Task ConnectSavedBotsAsync()
+    {
+        var legacy = _legacyBotTokens.Load();
+        if (legacy is not null) await ConnectBotWithTokensAsync(legacy, fromLegacy: true).ConfigureAwait(false);
+        foreach (var slot in BotSlots())
+        {
+            if (slot.Connected) continue;
+            var tokens = slot.Tokens.Load();
+            if (tokens is null) continue;
+            await ConnectBotWithTokensAsync(tokens).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>A connected bot by login (the example bot included), with the client that sends for it.</summary>
+    private bool TryGetConnectedBot(string? login, out ITwitchClient client, out string botLogin)
+    {
+        client = _twitch;
+        botLogin = string.Empty;
+        if (string.IsNullOrWhiteSpace(login)) return false;
+        var key = login.Trim().TrimStart('@');
+        BotSlot? slot;
+        lock (_botsLock) _bots.TryGetValue(key, out slot);
+        if (slot is not null && slot.Connected)
+        {
+            client = slot.Client;
+            botLogin = slot.Login;
+            return true;
+        }
+        if (_botSimulated && string.Equals(key, _simulatedBotLogin, StringComparison.OrdinalIgnoreCase))
+        {
+            client = _twitch;
+            botLogin = _simulatedBotLogin;
+            return true;
+        }
+        return false;
     }
 
     private bool AllowChatRelay()
@@ -2658,13 +2838,19 @@ public sealed class HostController : IDisposable
 
     private (ITwitchClient client, string senderRole, string senderLogin) ResolveActiveChatSender(string? overrideRole = null)
     {
-        var targetRole = !string.IsNullOrWhiteSpace(overrideRole) && overrideRole is "bot" or "broadcaster"
-            ? overrideRole
+        var targetRole = IsSenderRole(overrideRole)
+            ? overrideRole!.Trim().ToLowerInvariant()
             : _settings.PreferredChatSender;
-        var preferBot = targetRole != "broadcaster";
-        if (preferBot && _settings.BotAccountEnabled && (_botTwitch.State == TwitchState.Connected || _botSimulated))
+        if (targetRole != "broadcaster" && _settings.BotAccountEnabled)
         {
-            return (_botSimulated ? _twitch : _botTwitch, "bot", !string.IsNullOrWhiteSpace(_botLogin) ? _botLogin : "ExampleBot");
+            // A bot in particular, then the Main bot, then any connected bot, then the example bot
+            var wanted = targetRole.StartsWith("bot:", StringComparison.Ordinal) ? targetRole[4..] : null;
+            if (TryGetConnectedBot(wanted, out var client, out var login)
+                || TryGetConnectedBot(_settings.MainBot, out client, out login))
+                return (client, "bot", login);
+            var anyConnected = BotSlots().FirstOrDefault(b => b.Connected);
+            if (anyConnected is not null) return (anyConnected.Client, "bot", anyConnected.Login);
+            if (TryGetConnectedBot(_simulatedBotLogin, out client, out login)) return (client, "bot", login);
         }
         return (_twitch, "broadcaster", _twitchChannel);
     }
@@ -2745,12 +2931,34 @@ public sealed class HostController : IDisposable
             TwitchChannel = _twitchChannel,
             AuthRequired = _authRequired,
             BotAccountEnabled = _settings.BotAccountEnabled,
-            BotConnected = _botTwitch.State == TwitchState.Connected || _botSimulated,
-            BotLogin = _botLogin,
+            BotConnected = _botSimulated || BotSlots().Any(b => b.Connected),
+            BotAuth = _botAuth,
+            BotLogin = BuildBotStatuses().FirstOrDefault(b => b.IsMain)?.Login ?? string.Empty,
+            Bots = BuildBotStatuses(),
             PreferredChatSender = _settings.PreferredChatSender,
             ActiveChatSender = activeRole,
             ActiveChatSenderLogin = activeLogin,
         };
+    }
+
+    /// <summary>Every bot added in the app, Main first, then the example bot when it is on.</summary>
+    private List<BotAccountStatus> BuildBotStatuses()
+    {
+        var main = _settings.MainBot;
+        var slots = BotSlots();
+        var list = _settings.Bots
+            .Select(b => new BotAccountStatus
+            {
+                Login = b.Login,
+                Connected = slots.Any(s => string.Equals(s.Login, b.Login, StringComparison.OrdinalIgnoreCase) && s.Connected),
+                IsMain = string.Equals(b.Login, main, StringComparison.OrdinalIgnoreCase),
+                ShowOnLeaderboard = b.ShowOnLeaderboard,
+            })
+            .OrderByDescending(b => b.IsMain)
+            .ToList();
+        if (_botSimulated && !string.IsNullOrWhiteSpace(_simulatedBotLogin))
+            list.Add(new BotAccountStatus { Login = _simulatedBotLogin, Connected = true, IsMain = list.Count == 0, Simulated = true });
+        return list;
     }
 
     private async Task<UpdateCheckResponse> CheckForUpdateAsync(CancellationToken ct)
@@ -2951,28 +3159,47 @@ public sealed class HostController : IDisposable
             _ = RefreshEmotesAsync(broadcasterUserId);
             _eventSub.Connect(tokens.AccessToken, broadcasterUserId);
         }
-        if (_settings.BotAccountEnabled)
-        {
-            var botTokens = _botTokens.Load();
-            if (botTokens is not null) _ = ConnectBotWithTokensAsync(botTokens);
-        }
+        if (_settings.BotAccountEnabled) _ = ConnectSavedBotsAsync();
     }
 
-    private async Task ConnectBotWithTokensAsync(TwitchTokens tokens)
+    /// <summary>
+    /// Saves the bot's token in its own file, adds it to the list and connects it to the streamer's chat.
+    /// Returns the bot's login, or an error code (token-invalid, is-streamer) when it could not be added.
+    /// </summary>
+    private async Task<(string? Login, string? Error)> ConnectBotWithTokensAsync(TwitchTokens tokens, bool fromLegacy = false, bool fromLogin = false)
     {
         if (tokens.ExpiresAtUtc <= DateTime.UtcNow.AddMinutes(5))
         {
             var refreshed = await TwitchAuth.RefreshAsync(TwitchConstants.ClientId, string.Empty, tokens.RefreshToken).ConfigureAwait(false);
-            if (refreshed is null) { Log("system", "BOT ACCOUNT TOKEN REFRESH FAILED"); return; }
+            if (refreshed is null) { Log("system", "BOT ACCOUNT TOKEN REFRESH FAILED"); return (null, "token-invalid"); }
             tokens = refreshed with { Login = tokens.Login };
         }
         var login = tokens.Login ?? await TwitchAuth.ValidateLoginAsync(tokens.AccessToken).ConfigureAwait(false);
-        if (string.IsNullOrWhiteSpace(login)) { Log("system", "BOT ACCOUNT TOKEN IS INVALID"); return; }
-        if (string.IsNullOrWhiteSpace(_twitchChannel)) { Log("system", "CONNECT THE BROADCASTER ACCOUNT BEFORE THE BOT ACCOUNT"); return; }
+        if (string.IsNullOrWhiteSpace(login)) { Log("system", "BOT ACCOUNT TOKEN IS INVALID"); return (null, "token-invalid"); }
+        login = login.Trim().ToLowerInvariant();
+        if (fromLogin && string.Equals(login, _twitchChannel, StringComparison.OrdinalIgnoreCase))
+        {
+            // The browser was still signed in as the streamer
+            Log("system", CoreStrings.L(Lang, "bot-is-streamer"));
+            return (login, "is-streamer");
+        }
         tokens = tokens with { Login = login };
-        _botTokens.Save(tokens);
-        _botLogin = login;
-        _botTwitch.Connect(tokens.AccessToken, login, _twitchChannel);
+        var slot = GetOrCreateBotSlot(login);
+        slot.Tokens.Save(tokens);
+        if (fromLegacy) _legacyBotTokens.Delete();
+        var isNew = !_settings.Bots.Any(b => string.Equals(b.Login, login, StringComparison.OrdinalIgnoreCase));
+        _settings.AddBot(login);
+        if (isNew) Log("system", $"BOT ACCOUNT @{login} ADDED");
+        if (string.IsNullOrWhiteSpace(_twitchChannel)) { Log("system", "CONNECT THE BROADCASTER ACCOUNT BEFORE THE BOT ACCOUNT"); EmitStatus(); return (login, null); }
+        if (slot.Connected && fromLogin) slot.Client.Disconnect();
+        slot.Client.Connect(tokens.AccessToken, login, _twitchChannel);
+        EmitStatus();
+        return (login, null);
+    }
+
+    private void SetBotAuth(BotAuthState state)
+    {
+        _botAuth = state;
         EmitStatus();
     }
 
@@ -2993,21 +3220,55 @@ public sealed class HostController : IDisposable
         }
     }
 
+    /// <summary>Adds a bot through Twitch's device login. Each step goes out in the status so Settings can show it.</summary>
     private async Task TriggerBotAuthorizeAsync()
     {
         if (Interlocked.Exchange(ref _botAuthorizeInProgress, 1) == 1) return;
+        var cts = CancellationTokenSource.CreateLinkedTokenSource(_shutdown);
+        _botAuthCts = cts;
         try
         {
-            var (device, deviceError) = await TwitchAuth.RequestDeviceCodeAsync(TwitchConstants.ClientId, _shutdown).ConfigureAwait(false);
-            if (device is null) { Log("system", "BOT DEVICE LOGIN FAILED · " + (deviceError ?? "UNKNOWN ERROR")); return; }
+            SetBotAuth(new BotAuthState { Phase = "starting" });
+            var (device, deviceError) = await TwitchAuth.RequestDeviceCodeAsync(TwitchConstants.ClientId, cts.Token).ConfigureAwait(false);
+            if (cts.IsCancellationRequested) return;
+            if (device is null)
+            {
+                Log("system", "BOT DEVICE LOGIN FAILED · " + (deviceError ?? "UNKNOWN ERROR"));
+                SetBotAuth(new BotAuthState { Phase = "failed", Error = "device-failed", Detail = deviceError ?? string.Empty });
+                return;
+            }
             Log("system", $"BOT LOGIN · ENTER CODE {device.UserCode} IN YOUR BROWSER");
+            SetBotAuth(new BotAuthState { Phase = "waiting", UserCode = device.UserCode, VerificationUri = device.VerificationUri });
             TwitchAuth.OpenBrowser(device.VerificationUri);
-            var (tokens, exchangeError) = await TwitchAuth.PollDeviceCodeAsync(TwitchConstants.ClientId, device, _shutdown).ConfigureAwait(false);
-            if (tokens is null) { Log("system", "BOT LOGIN FAILED · " + (exchangeError ?? "UNKNOWN ERROR")); return; }
-            _botTokens.Save(tokens);
-            await ConnectBotWithTokensAsync(tokens).ConfigureAwait(false);
+            var (tokens, exchangeError) = await TwitchAuth.PollDeviceCodeAsync(TwitchConstants.ClientId, device, cts.Token).ConfigureAwait(false);
+            if (cts.IsCancellationRequested) return;
+            if (tokens is null)
+            {
+                Log("system", "BOT LOGIN FAILED · " + (exchangeError ?? "UNKNOWN ERROR"));
+                var expired = exchangeError?.Contains("EXPIRED", StringComparison.OrdinalIgnoreCase) == true;
+                SetBotAuth(new BotAuthState { Phase = "failed", Error = expired ? "expired" : "login-failed", Detail = exchangeError ?? string.Empty });
+                return;
+            }
+            var (login, error) = await ConnectBotWithTokensAsync(tokens, fromLogin: true).ConfigureAwait(false);
+            SetBotAuth(error is null
+                ? new BotAuthState { Phase = "added", Login = login ?? string.Empty, WaitingForStreamer = string.IsNullOrWhiteSpace(_twitchChannel) }
+                : new BotAuthState { Phase = "failed", Error = error, Login = login ?? string.Empty });
         }
-        finally { Interlocked.Exchange(ref _botAuthorizeInProgress, 0); }
+        catch (OperationCanceledException)
+        {
+            // Cancel was pressed (the cancel handler already went back to idle) or the app is closing
+        }
+        catch (Exception ex)
+        {
+            Log("system", "BOT LOGIN FAILED · " + ex.Message);
+            SetBotAuth(new BotAuthState { Phase = "failed", Error = "login-failed", Detail = ex.Message });
+        }
+        finally
+        {
+            if (ReferenceEquals(_botAuthCts, cts)) _botAuthCts = null;
+            cts.Dispose();
+            Interlocked.Exchange(ref _botAuthorizeInProgress, 0);
+        }
     }
 
     private async Task TriggerAuthorizeCoreAsync()
@@ -3689,7 +3950,7 @@ public sealed class HostController : IDisposable
             _eventSub.DisposeAsync().AsTask().GetAwaiter().GetResult();
             _twitch.DisposeAsync().AsTask().GetAwaiter().GetResult();
             _dashboard?.Dispose();
-            _botTwitch.DisposeAsync().AsTask().GetAwaiter().GetResult();
+            foreach (var slot in BotSlots()) slot.Client.DisposeAsync().AsTask().GetAwaiter().GetResult();
         }
         catch
         {

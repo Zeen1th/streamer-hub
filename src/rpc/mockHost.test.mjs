@@ -650,3 +650,29 @@ test('plays, stops and ends requested videos, and looks up titles', async () => 
   assert.equal(host.playingVideo, null);
   assert.equal((await invoke(host, PROTOCOL_VERSION, Channels.ChatOverlayShowVideo, { ...video, videoId: 'nope' })).ok, false);
 });
+
+test('several bot accounts: Main sends by default, a command can pick one bot, Main can move', async () => {
+  const { Channels, PROTOCOL_VERSION, MockHost } = await loadHarness();
+  const host = new MockHost();
+  host.botAuthDelayMs = 0;
+  await invoke(host, PROTOCOL_VERSION, Channels.SettingsSave, { botAccountEnabled: true });
+  await invoke(host, PROTOCOL_VERSION, Channels.TwitchBotAuthorize, undefined);
+
+  let sent = await invoke(host, PROTOCOL_VERSION, Channels.TwitchSendChatMessage, { message: 'hi', senderRole: 'bot' });
+  assert.equal(sent.senderLogin, 'mock_bot', 'the Main bot sends for "bot"');
+
+  sent = await invoke(host, PROTOCOL_VERSION, Channels.TwitchSendChatMessage, { message: 'hi', senderRole: 'bot:mock_bot_2' });
+  assert.equal(sent.senderRole, 'bot');
+  assert.equal(sent.senderLogin, 'mock_bot_2', 'a command can pick one bot');
+
+  sent = await invoke(host, PROTOCOL_VERSION, Channels.TwitchSendChatMessage, { message: 'hi', senderRole: 'bot:gone_bot' });
+  assert.equal(sent.senderLogin, 'mock_bot', 'a removed bot falls back to Main');
+
+  await invoke(host, PROTOCOL_VERSION, Channels.TwitchBotSetMain, { login: 'mock_bot_2' });
+  sent = await invoke(host, PROTOCOL_VERSION, Channels.TwitchSendChatMessage, { message: 'hi', senderRole: 'bot' });
+  assert.equal(sent.senderLogin, 'mock_bot_2', 'Main moved');
+
+  await invoke(host, PROTOCOL_VERSION, Channels.TwitchBotForget, { login: 'mock_bot_2' });
+  sent = await invoke(host, PROTOCOL_VERSION, Channels.TwitchSendChatMessage, { message: 'hi', senderRole: 'bot' });
+  assert.equal(sent.senderLogin, 'mock_bot', 'removing Main promotes the next bot');
+});

@@ -13,20 +13,20 @@ export const METRICS: LeaderboardMetric[] = ['messages', 'duelWins', 'gifts', 'r
 const MEDAL = ['bg-amber-400/90 text-amber-950', 'bg-slate-300/90 text-slate-900', 'bg-orange-400/80 text-orange-950'];
 const BAR = ['bg-amber-400/70', 'bg-slate-300/60', 'bg-orange-400/60'];
 
-/** Everyone with a value above 0 for the metric, best first. Bots, the streamer and the app's bot account never appear. */
+/** Everyone with a value above 0 for the metric, best first. Known bots, the streamer and the app's hidden bots never appear. */
 export function useLeaderboardRows(period: LeaderboardPeriod, metric: LeaderboardMetric) {
   const broadcaster = useConnectionStore((s) => s.twitchChannel)?.replace(/^#+/, '');
-  const botLogin = useConnectionStore((s) => s.botLogin);
+  const hiddenBots = useConnectionStore((s) => s.hiddenBots);
   const allTime = useStatsStore((s) => s.allTime);
   const session = useStatsStore((s) => s.session);
   const rev = useStatsStore((s) => s.rev);
   const chatters = useChatterStore((s) => s.chatters);
 
   const all = useMemo(
-    () => topUsers(period === 'stream' ? session.users : allTime, metric, Number.MAX_SAFE_INTEGER, (login) => isIgnoredUser(login, broadcaster, botLogin)),
+    () => topUsers(period === 'stream' ? session.users : allTime, metric, Number.MAX_SAFE_INTEGER, (login) => isIgnoredUser(login, broadcaster, ...hiddenBots)),
     // rev changes whenever the (mutated) maps do
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [period, metric, broadcaster, botLogin, rev, session, allTime],
+    [period, metric, broadcaster, hiddenBots, rev, session, allTime],
   );
 
   const avatars = useMemo(() => {

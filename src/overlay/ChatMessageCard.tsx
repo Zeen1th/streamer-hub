@@ -67,6 +67,12 @@ export function ChatMessageCard({
 
   const showUsername = settings.username.show;
   const showBadge = settings.badges.show && badge !== null;
+  const showSharedSource =
+    settings.filters.showSharedChat &&
+    settings.filters.showSharedSource &&
+    message.isSharedChat === true &&
+    !!message.sourceChannel;
+  const showHeader = showUsername || showBadge || showSharedSource;
   const avatarMode = settings.avatar.show ? (identityDir === 'rtl' ? 'right' : 'left') : 'none';
 
   // The user's own Twitch colour wins when that mode is selected and they have one.
@@ -111,7 +117,7 @@ export function ChatMessageCard({
       )}
 
       <div className="co-copy" data-dir={identityDir}>
-        {(showUsername || showBadge) && (
+        {showHeader && (
           <div className="co-header" data-dir={identityDir} dir={identityDir}>
             {showUsername && (
               <span className="co-username" dir="auto" style={usernameStyle} {...partProps('username')}>
@@ -126,6 +132,11 @@ export function ChatMessageCard({
             {showBadge && (
               <span className="co-badge" {...partProps('badge')}>
                 {badge}
+              </span>
+            )}
+            {showSharedSource && (
+              <span className="co-shared" dir="auto" title={message.sourceChannel}>
+                {lang === 'ar' ? 'عبر' : 'via'} {message.sourceChannel}
               </span>
             )}
           </div>

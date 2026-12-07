@@ -197,7 +197,7 @@ function OverlayApp() {
             const raw = envelope.payload as Partial<ChatMessage>;
             const active = settingsRef.current;
             const verdict = applyChatFilters(
-              { username: raw?.username ?? '', message: raw?.message ?? '' },
+              { username: raw?.username ?? '', message: raw?.message ?? '', shared: raw?.isSharedChat === true },
               active.filters,
             );
             if (!verdict.visible) return;

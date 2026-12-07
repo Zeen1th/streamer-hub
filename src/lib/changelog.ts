@@ -19,6 +19,29 @@ export interface ChangelogEntry {
 /** Newest first. */
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '0.4.33',
+    en: {
+      added: [
+        'More than one bot account. One is Main and sends by default, and any command or reply can pick a specific bot (Settings > Connections).',
+        'Each bot has a Leaderboard switch. Bots start hidden from the Top lists; turn it on to count them.',
+        "Shared chat: the chat overlay can hide the other channel's messages or show where they came from.",
+      ],
+      fixed: [
+        "In shared chat, the other channel's viewers could run your commands, count in your stats and become your first chatter.",
+      ],
+    },
+    ar: {
+      added: [
+        'أكثر من حساب بوت. واحد منها هو الرئيسي ويرسل افتراضياً، وأي أمر أو رد يمكنه اختيار بوت محدد (الإعدادات > الاتصالات).',
+        'لكل بوت مفتاح للوحة الصدارة. البوتات مخفية من قوائم التوب في البداية؛ فعّل المفتاح ليُحسب البوت.',
+        'الشات المشترك: يمكن لواجهة الشات في البث إخفاء رسائل القناة الأخرى أو إظهار القناة التي جاءت منها.',
+      ],
+      fixed: [
+        'في الشات المشترك، كان مشاهدو القناة الأخرى يشغّلون أوامرك ويُحسبون في إحصائياتك وقد يصبحون أول من يكتب في بثك.',
+      ],
+    },
+  },
+  {
     version: '0.4.32',
     en: {
       added: [

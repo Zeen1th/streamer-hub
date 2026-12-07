@@ -132,7 +132,7 @@ export interface AutoReply {
   aiUserRestriction?: AiUserRestriction;
   aiTargetUsers?: string[];
   aiConditions?: AiConditionRule[];
-  senderRole?: 'default' | 'bot' | 'broadcaster';
+  senderRole?: SenderChoice;
   aiWebSearch?: boolean;
   channelPointsRewardId?: string;
   channelPointsRewardTitle?: string;
@@ -577,6 +577,8 @@ export interface CommandSequence {
   rewardId?: string;
   chatTrigger?: string;
   cooldownSeconds: number;
+  /** Who sends this command's chat lines. Missing = the default sender. */
+  senderRole?: SenderChoice;
   steps: SequenceStep[];
   triggers?: ActionTrigger[];
 }
@@ -773,6 +775,10 @@ export interface ChatOverlayFilterSettings {
   blockedWordAction: ChatOverlayBlockedWordAction;
   /** 0 disables the check. */
   minLength: number;
+  /** Show lines that came from the other channel's chat in a shared chat session. */
+  showSharedChat: boolean;
+  /** On shared lines, show which channel they came from (for example "via OtherChannel"). */
+  showSharedSource: boolean;
 }
 
 export interface ChatOverlayAnimationSettings {
@@ -847,6 +853,14 @@ export interface ChatMessage {
   timestamp: string;
   /** Twitch's own send time (the tmi-sent-ts tag) in epoch milliseconds; absent when the line had no tag. */
   sentAtMs?: number;
+  /** Twitch's room-id: the chat room this line was delivered to. */
+  roomId?: string;
+  /** Twitch's source-room-id: the room the line was sent from (shared chat only). */
+  sourceRoomId?: string;
+  /** Display name of the other channel in a shared chat session, resolved by the host. */
+  sourceChannel?: string;
+  /** True when the line came from the other channel's chat during shared chat. */
+  isSharedChat?: boolean;
   /** From the IRC `emotes` tag. Absent or empty when the message has none. */
   emotes?: EmoteRange[];
   /** From the IRC `color` tag. Absent when the user has not set one. */
@@ -857,6 +871,34 @@ export interface ChatMessage {
 }
 
 export type ChatSenderRole = 'bot' | 'broadcaster';
+
+/** Who sends a command's or reply's chat lines: the default sender, the streamer, the Main bot, or one bot by login ("bot:login"). */
+export type SenderChoice = 'default' | 'broadcaster' | 'bot' | `bot:${string}`;
+
+/** Adding a bot account, step by step (see BotAuthState in Contracts.cs). */
+export interface BotAuthState {
+  phase: 'idle' | 'starting' | 'waiting' | 'added' | 'failed';
+  userCode: string;
+  verificationUri: string;
+  login: string;
+  /** device-failed, login-failed, expired, is-streamer or token-invalid. */
+  error: string;
+  /** Twitch's own words, for the log. */
+  detail: string;
+  waitingForStreamer?: boolean;
+}
+
+/** One bot account added in the app. */
+export interface BotAccountStatus {
+  login: string;
+  connected: boolean;
+  /** Sends when a command just says "bot". */
+  isMain: boolean;
+  /** Counts on the Top lists and the chatter count. Off by default. */
+  showOnLeaderboard: boolean;
+  /** The example bot for testing. */
+  simulated?: boolean;
+}
 
 export type ChatClearScope = 'message' | 'user' | 'all';
 
@@ -869,7 +911,11 @@ export interface ConnectionStatus {
   botAccountEnabled?: boolean;
   startupEnabled?: boolean;
   botConnected?: boolean;
+  /** The Main bot's login. */
   botLogin?: string;
+  /** Every bot account added in the app, Main first. */
+  bots?: BotAccountStatus[];
+  botAuth?: BotAuthState;
   preferredChatSender?: ChatSenderRole;
   activeChatSender?: ChatSenderRole;
   activeChatSenderLogin?: string;
@@ -964,6 +1010,10 @@ export const Channels = {
   TwitchBotAuthorize: 'twitch/bot-authorize',
   TwitchBotForget: 'twitch/bot-forget',
   TwitchBotSimulate: 'twitch/bot-simulate',
+  TwitchBotSetMain: 'twitch/bot-set-main',
+  TwitchBotAuthorizeCancel: 'twitch/bot-authorize-cancel',
+  TwitchBotReconnect: 'twitch/bot-reconnect',
+  TwitchBotSetLeaderboard: 'twitch/bot-set-leaderboard',
   SettingsGetState: 'settings/get-state',
   SettingsListBackups: 'settings/list-backups',
   SettingsRestoreBackup: 'settings/restore-backup',
@@ -1129,7 +1179,7 @@ export interface HostApi {
   [Channels.WindowMinimize]: { request: undefined; response: void };
   [Channels.WindowMaximizeToggle]: { request: undefined; response: { isMaximized: boolean } };
   [Channels.WindowClose]: { request: undefined; response: void };
-  [Channels.ChatSendInput]: { request: { message: string; senderRole?: 'default' | 'bot' | 'broadcaster' }; response: { ok: boolean; handled: boolean; message?: string } };
+  [Channels.ChatSendInput]: { request: { message: string; senderRole?: SenderChoice }; response: { ok: boolean; handled: boolean; message?: string } };
   [Channels.ChatGetGifts]: { request: undefined; response: TwitchGiftEvent[] };
   [Channels.ChatGetEmotes]: { request: undefined; response: Record<string, Record<string, string>> };
   [Channels.WindowSetZoom]: { request: { factor: number }; response: { ok: boolean } };
@@ -1154,7 +1204,12 @@ export interface HostApi {
   [Channels.TwitchAuthorize]: { request: undefined; response: { ok: boolean } };
   [Channels.TwitchForget]: { request: undefined; response: { ok: boolean } };
   [Channels.TwitchBotAuthorize]: { request: undefined; response: { ok: boolean } };
-  [Channels.TwitchBotForget]: { request: undefined; response: { ok: boolean } };
+  [Channels.TwitchBotForget]: { request: { login?: string } | undefined; response: { ok: boolean } };
+  [Channels.TwitchBotSetMain]: { request: { login: string }; response: { ok: boolean } };
+  /** Stops a bot login in progress, or clears its finished message. */
+  [Channels.TwitchBotAuthorizeCancel]: { request: undefined; response: { ok: boolean } };
+  [Channels.TwitchBotReconnect]: { request: { login: string }; response: { ok: boolean; error?: string } };
+  [Channels.TwitchBotSetLeaderboard]: { request: { login: string; show: boolean }; response: { ok: boolean } };
   [Channels.TwitchBotSimulate]: {
     request: { enabled?: boolean; login?: string } | undefined;
     response: { ok: boolean; simulated: boolean; botLogin: string };
@@ -1203,12 +1258,12 @@ export interface HostApi {
   [Channels.AutoRepliesSettingsSave]: { request: AutoReplySettings; response: { ok: boolean } };
   [Channels.AutoRepliesSave]: { request: { rule: AutoReply }; response: { ok: boolean } };
   [Channels.AutoRepliesDelete]: { request: { ruleId: string }; response: { ok: boolean } };
-  [Channels.AutoRepliesGenerate]: { request: { ruleId: string; message: ChatMessage; send?: boolean; overrideInstructions?: string; senderRole?: ChatSenderRole }; response: { ok: boolean; message?: string; usedFallback?: boolean; senderRole?: ChatSenderRole; senderLogin?: string; error?: string } };
+  [Channels.AutoRepliesGenerate]: { request: { ruleId: string; message: ChatMessage; send?: boolean; overrideInstructions?: string; senderRole?: SenderChoice }; response: { ok: boolean; message?: string; usedFallback?: boolean; senderRole?: ChatSenderRole; senderLogin?: string; error?: string } };
   [Channels.SequencesGetState]: { request: undefined; response: CommandSequence[] };
   [Channels.SequencesSave]: { request: { sequence: CommandSequence }; response: { ok: boolean } };
   [Channels.SequencesDelete]: { request: { sequenceId: string }; response: { ok: boolean } };
   [Channels.TwitchChannelPointsGetRewards]: { request: undefined; response: { ok: boolean; rewards: TwitchRewardInfo[]; error?: string } };
-  [Channels.TwitchSendChatMessage]: { request: { message: string; senderRole?: ChatSenderRole }; response: { ok: boolean; senderRole?: ChatSenderRole; senderLogin?: string; error?: string } };
+  [Channels.TwitchSendChatMessage]: { request: { message: string; senderRole?: SenderChoice }; response: { ok: boolean; senderRole?: ChatSenderRole; senderLogin?: string; error?: string } };
   [Channels.TwitchGetTitle]: { request: undefined; response: { ok: boolean; title?: string | null; error?: string } };
   /** `gameId` also switches the category in the same Twitch call (automatic title with a category). */
   [Channels.TwitchUpdateTitle]: { request: { title: string; gameId?: string }; response: { ok: boolean; error?: string } };

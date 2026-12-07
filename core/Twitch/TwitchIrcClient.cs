@@ -1730,6 +1730,8 @@ public static class TwitchPrivmsgParser
         string? userId = null;
         string? messageId = null;
         long? sentAtMs = null;
+        string? roomId = null;
+        string? sourceRoomId = null;
         string? displayName = null;
         string? color = null;
         string? customRewardId = null;
@@ -1768,6 +1770,14 @@ public static class TwitchPrivmsgParser
                 else if (string.Equals(key, "tmi-sent-ts", StringComparison.OrdinalIgnoreCase) && long.TryParse(val, out var sentMs))
                 {
                     sentAtMs = sentMs;
+                }
+                else if (string.Equals(key, "room-id", StringComparison.OrdinalIgnoreCase))
+                {
+                    roomId = val;
+                }
+                else if (string.Equals(key, "source-room-id", StringComparison.OrdinalIgnoreCase))
+                {
+                    sourceRoomId = val;
                 }
                 else if (string.Equals(key, "emotes", StringComparison.OrdinalIgnoreCase))
                 {
@@ -1844,6 +1854,11 @@ public static class TwitchPrivmsgParser
             Message = messageText,
             Timestamp = timestamp.ToString("O"),
             SentAtMs = sentAtMs,
+            RoomId = string.IsNullOrWhiteSpace(roomId) ? null : roomId,
+            SourceRoomId = string.IsNullOrWhiteSpace(sourceRoomId) ? null : sourceRoomId,
+            IsSharedChat = !string.IsNullOrWhiteSpace(roomId)
+                && !string.IsNullOrWhiteSpace(sourceRoomId)
+                && !string.Equals(roomId, sourceRoomId, StringComparison.Ordinal),
             Emotes = emotes,
             Color = color,
             CustomRewardId = customRewardId,

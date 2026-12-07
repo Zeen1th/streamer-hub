@@ -73,8 +73,8 @@ export function userKey(login: string): string {
 }
 
 /**
- * Accounts that never appear on a leaderboard or in the chatter count: bots, the streamer, and the app's own bot account.
- * `excluded` is the streamer's login and the bot account's login (either can be missing).
+ * Accounts that never appear on a leaderboard or in the chatter count: known bots, the streamer, and the app's own bots
+ * whose "Show on leaderboard" switch is off. `excluded` is the streamer's login and those bots' logins (any can be missing).
  */
 export function isIgnoredUser(login: string, ...excluded: Array<string | null | undefined>): boolean {
   const key = userKey(login);

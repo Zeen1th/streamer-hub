@@ -252,6 +252,45 @@ using (var release = JsonDocument.Parse("""
     AssertEqual<string?>(null, cats[1].BoxArtUrl, "empty box art becomes null");
 }
 
+// Several bot accounts: the first is Main, each starts off the leaderboard, removing Main promotes the next
+{
+    var botsRoot = Path.Combine(Path.GetTempPath(), $"streamer-hub-bots-{Guid.NewGuid():N}");
+    Directory.CreateDirectory(botsRoot);
+    try
+    {
+        var file = Path.Combine(botsRoot, "settings.json");
+        using (var store = new SettingsStore(file))
+        {
+            AssertEqual(string.Empty, store.MainBot, "no bot, no Main");
+            store.AddBot("@First_Bot");
+            store.AddBot("second_bot");
+            store.AddBot("FIRST_BOT");
+            AssertEqual(2, store.Bots.Count, "a bot added twice is kept once");
+            AssertEqual("first_bot", store.MainBot, "the first bot becomes Main");
+            AssertTrue(store.Bots.All(b => !b.ShowOnLeaderboard), "bots start off the leaderboard");
+
+            AssertTrue(store.SetBotShowOnLeaderboard("second_bot", true), "leaderboard switch on");
+            AssertTrue(store.SetMainBot("SECOND_BOT"), "Main can move");
+            AssertEqual("second_bot", store.MainBot, "Main moved");
+            AssertTrue(!store.SetMainBot("nobody"), "an unknown bot cannot be Main");
+            store.Flush();
+        }
+        using (var reloaded = new SettingsStore(file))
+        {
+            AssertEqual(2, reloaded.Bots.Count, "bots survive a restart");
+            AssertTrue(reloaded.Bots.Single(b => b.Login == "second_bot").ShowOnLeaderboard, "leaderboard switch survives a restart");
+            reloaded.RemoveBot("second_bot");
+            AssertEqual("first_bot", reloaded.MainBot, "removing Main promotes the next bot");
+            reloaded.RemoveBot("first_bot");
+            AssertEqual(string.Empty, reloaded.MainBot, "no bots left, no Main");
+        }
+    }
+    finally
+    {
+        try { Directory.Delete(botsRoot, true); } catch { }
+    }
+}
+
 // Settings survive a damaged or missing settings.json (crash or power cut mid-write)
 {
     var recoveryRoot = Path.Combine(Path.GetTempPath(), $"streamer-hub-recovery-{Guid.NewGuid():N}");

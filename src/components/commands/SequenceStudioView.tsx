@@ -1,3 +1,4 @@
+import { SenderPicker } from './SenderPicker';
 import { DEFAULT_PROTECTED_MESSAGES } from '../../lib/duelGameManager';
 import { shieldKey } from '../../lib/shield';
 import { FeatureDemoButton } from '../ui/FeatureDemoButton';
@@ -3514,6 +3515,17 @@ export function SequenceStudioView({ sequence, onBack, lang }: SequenceStudioVie
   const botConnected = useConnectionStore((s) => s.botConnected);
   const botLogin = useConnectionStore((s) => s.botLogin);
   const twitchChannel = useConnectionStore((s) => s.twitchChannel);
+  const connectedBots = useConnectionStore((s) => s.bots);
+  /** The account this command's own sender setting points at, when it has one and the bot account is in use. */
+  const commandSenderLogin = (() => {
+    const role = sequence.senderRole;
+    if (!role || role === 'default') return null;
+    if (role === 'broadcaster') return twitchChannel || 'Streamer';
+    if (!botAccountEnabled) return null;
+    const pinned = role.startsWith('bot:') ? role.slice(4) : null;
+    const pick = (pinned && connectedBots.find((b) => b.connected && b.login.toLowerCase() === pinned)) || connectedBots.find((b) => b.connected && b.isMain) || connectedBots.find((b) => b.connected);
+    return pick ? pick.login : twitchChannel || 'Streamer';
+  })();
   const preferredChatSender = useSettingsStore((s) => s.preferredChatSender);
   const setPreferredChatSender = useSettingsStore((s) => s.setPreferredChatSender);
 
@@ -4168,7 +4180,15 @@ export function SequenceStudioView({ sequence, onBack, lang }: SequenceStudioVie
                 <span className="font-mono text-[11px] text-muted">
                   {t(lang, 'sequence.sender')}:
                 </span>
-                {botAccountEnabled && botConnected ? (
+                {commandSenderLogin ? (
+                  // The command has its own sender (under Triggers), so the app-wide switch does not apply here
+                  <span
+                    className="rounded-[4px] border border-[#3d4856] bg-[#2e3338] px-2 py-1 font-mono text-[11px] text-white"
+                    title={t(lang, 'sequence.senderFixedHint')}
+                  >
+                    {t(lang, 'sequence.senderFixed', { name: `@${commandSenderLogin}` })}
+                  </span>
+                ) : botAccountEnabled && botConnected ? (
                   <SegmentedControl<'bot' | 'broadcaster'>
                     value={preferredChatSender}
                     onChange={(val) => setPreferredChatSender(val)}
@@ -4747,6 +4767,14 @@ export function SequenceStudioView({ sequence, onBack, lang }: SequenceStudioVie
                 </tbody>
               </table>
             </div>
+
+            {/* Which account posts this command's chat lines */}
+            {botAccountEnabled && (
+              <div className="mt-auto flex flex-col gap-2 border-t border-[#242838] bg-[#161a26] px-4 py-3">
+                <span className="text-[11.5px] font-semibold text-foreground">{t(lang, 'sequence.senderTitle')}</span>
+                <SenderPicker lang={lang} value={sequence.senderRole} onChange={(senderRole) => update(sequence.id, { senderRole: senderRole === 'default' ? undefined : senderRole })} />
+              </div>
+            )}
           </section>
 
           {/* PANEL 2: SUB-ACTIONS */}

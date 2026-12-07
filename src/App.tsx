@@ -217,28 +217,33 @@ export default function App() {
     });
     const offMaximized = rpc.on(Events.WindowMaximizedChanged, (payload) => useConnectionStore.getState().setMaximized(payload.isMaximized));
     const offChat = rpc.on(Events.TwitchChatMessage, (message) => {
-      useChatterStore.getState().recordChatter({
-        userId: message.userId,
-        login: message.userLogin || message.username,
-        displayName: message.displayName || message.username,
-        username: message.username,
-        avatarUrl: message.avatarUrl,
-        isMod: message.isMod || !!message.isLeadMod,
-        isLeadMod: !!message.isLeadMod,
-        isVip: message.isVip,
-        isSubscriber: message.isSubscriber,
-      });
-      useStatsStore.getState().observeChat(message);
-      useStatsStore.getState().recordMessage(message);
-      usePerksStore.getState().onChatMessage(message);
+      // Shared chat: the other channel's viewers can still be seen in the overlay, but they are not our
+      // viewers: no commands, counters, triggers, votes, stats, firsts or chatter list.
+      const shared = message.isSharedChat === true;
+      if (!shared) {
+        useChatterStore.getState().recordChatter({
+          userId: message.userId,
+          login: message.userLogin || message.username,
+          displayName: message.displayName || message.username,
+          username: message.username,
+          avatarUrl: message.avatarUrl,
+          isMod: message.isMod || !!message.isLeadMod,
+          isLeadMod: !!message.isLeadMod,
+          isVip: message.isVip,
+          isSubscriber: message.isSubscriber,
+        });
+        useStatsStore.getState().observeChat(message);
+        useStatsStore.getState().recordMessage(message);
+        usePerksStore.getState().onChatMessage(message);
+        useCounterStore.getState().handleChatMessage(message);
+        useAutoReplyStore.getState().handleChatMessage(message);
+        useSequenceStore.getState().handleChatMessage(message);
+        useVoteStore.getState().handleChatMessage(message);
+      }
       useLogStore.getState().addLocal({ kind: 'chat', message: message.message, username: message.username });
-      useCounterStore.getState().handleChatMessage(message);
-      useAutoReplyStore.getState().handleChatMessage(message);
-      useSequenceStore.getState().handleChatMessage(message);
       useChatOverlayStore.getState().addMessage(message);
       useObsChatOverlayStore.getState().addMessage(message);
       useObsChatStore.getState().addMessage(message);
-      useVoteStore.getState().handleChatMessage(message);
     });
     // If the Twitch panel is already paired, push the current board so it is never stale after a restart
     startFirstBoardSync();

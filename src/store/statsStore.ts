@@ -206,10 +206,10 @@ const creditIdentity: StreamCreditIdentity = {
 };
 const streamCredit = createStreamCredit(creditIdentity);
 
-/** The streamer, their bot account and known bots are never counted as viewers. */
+/** The streamer, known bots and the app's bots kept off the leaderboard are never counted as viewers. */
 const isNotViewer = (login: string) => {
   const connection = useConnectionStore.getState();
-  return isIgnoredUser(login, connection.twitchChannel?.replace(/^#+/, ''), connection.botLogin);
+  return isIgnoredUser(login, connection.twitchChannel?.replace(/^#+/, ''), ...connection.hiddenBots);
 };
 
 export const useStatsStore = create<StatsState>((set, get) => {

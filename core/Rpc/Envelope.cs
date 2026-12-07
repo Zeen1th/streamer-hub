@@ -53,6 +53,10 @@ public static class Channels
     public const string TwitchBotAuthorize = "twitch/bot-authorize";
     public const string TwitchBotForget = "twitch/bot-forget";
     public const string TwitchBotSimulate = "twitch/bot-simulate";
+    public const string TwitchBotSetMain = "twitch/bot-set-main";
+    public const string TwitchBotAuthorizeCancel = "twitch/bot-authorize-cancel";
+    public const string TwitchBotReconnect = "twitch/bot-reconnect";
+    public const string TwitchBotSetLeaderboard = "twitch/bot-set-leaderboard";
     public const string SettingsGetState = "settings/get-state";
     public const string SettingsSave = "settings/save";
     public const string ProfilesGetState = "profiles/get-state";

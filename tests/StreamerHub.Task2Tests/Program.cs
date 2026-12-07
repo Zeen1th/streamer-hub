@@ -119,6 +119,34 @@ Task ParsePrivmsgExtractsUserIdAndPreservesFlagsAndMessageAsync()
     return Task.CompletedTask;
 }
 
+// Shared chat: a line from the other channel is marked, a line from our own room is not
+{
+    const string sharedLine = "@badge-info=;badges=;color=#1E90FF;display-name=Other;emotes=;id=sh1;mod=0;room-id=999;source-badges=;source-id=11111111-1111-1111-1111-111111111111;source-room-id=888;subscriber=0;tmi-sent-ts=1724716800000;turbo=0;user-id=777;user-type= :other!other@other.tmi.twitch.tv PRIVMSG #room :from the other channel";
+    var at = new DateTime(2026, 8, 26, 12, 0, 0, DateTimeKind.Utc);
+    if (!TwitchPrivmsgParser.TryParse(sharedLine, at, out ChatMessage? shared))
+    {
+        throw new InvalidOperationException("expected the parser to recognize the shared PRIVMSG line");
+    }
+    AssertEqual("999", shared.RoomId ?? "null", "receiving room");
+    AssertEqual("888", shared.SourceRoomId ?? "null", "source room");
+    AssertTrue(shared.IsSharedChat, "a line from another room in shared chat is marked");
+
+    const string ownLine = "@badge-info=;badges=;color=#1E90FF;display-name=Other;emotes=;id=sh2;mod=0;room-id=999;source-badges=;source-id=22222222-2222-2222-2222-222222222222;source-room-id=999;subscriber=0;tmi-sent-ts=1724716800000;turbo=0;user-id=777;user-type= :other!other@other.tmi.twitch.tv PRIVMSG #room :from our own room";
+    if (!TwitchPrivmsgParser.TryParse(ownLine, at, out ChatMessage? own))
+    {
+        throw new InvalidOperationException("expected the parser to recognize the own-room PRIVMSG line");
+    }
+    AssertTrue(!own.IsSharedChat, "a line from our own room is not shared");
+
+    const string plainLine = "@badge-info=;badges=;color=#1E90FF;display-name=Other;emotes=;id=sh3;mod=0;room-id=999;subscriber=0;tmi-sent-ts=1724716800000;turbo=0;user-id=777;user-type= :other!other@other.tmi.twitch.tv PRIVMSG #room :plain line";
+    if (!TwitchPrivmsgParser.TryParse(plainLine, at, out ChatMessage? plain))
+    {
+        throw new InvalidOperationException("expected the parser to recognize the plain PRIVMSG line");
+    }
+    AssertTrue(!plain.IsSharedChat, "a line without shared tags is not shared");
+    AssertEqual(null, plain.SourceRoomId, "no source room without the tag");
+}
+
 Task ParsePrivmsgExtractsEmoteRangesAsync()
 {
     const string line = "@display-name=Viewer;emotes=25:0-4,12-16/1902:6-10;id=xyz;user-id=7 :viewer!viewer@viewer.tmi.twitch.tv PRIVMSG #room :Kappa Keepo Kappa";

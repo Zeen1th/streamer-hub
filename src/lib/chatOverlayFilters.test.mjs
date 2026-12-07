@@ -159,3 +159,15 @@ test('a listed message is shown even when its sender is hidden', async () => {
   const { alwaysShowMessages, ...old } = filters;
   assert.equal(applyChatFilters({ username: 'Nightbot', message: 'hi' }, old).visible, false);
 });
+
+test('shared chat lines are shown by default and hidden when the switch is off', () => {
+  const shared = { username: 'other', message: 'hello from the other channel', shared: true };
+  assert.equal(applyChatFilters(shared, filters()).visible, true, 'shown by default');
+  assert.deepEqual(applyChatFilters(shared, filters({ showSharedChat: false })), { visible: false, reason: 'shared' });
+  assert.equal(applyChatFilters(msg('mine', 'hello'), filters({ showSharedChat: false })).visible, true, 'own chat is unaffected');
+});
+
+test('a normal line is never treated as shared', () => {
+  const result = applyChatFilters(msg('viewer', 'hi'), filters({ showSharedChat: false }));
+  assert.equal(result.visible, true);
+});

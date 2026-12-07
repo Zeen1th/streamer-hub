@@ -98,6 +98,8 @@ export function createDefaultChatOverlaySettings(): ChatOverlaySettings {
       blockedWords: [],
       blockedWordAction: 'drop',
       minLength: 0,
+      showSharedChat: true,
+      showSharedSource: false,
     },
   };
 }
@@ -120,6 +122,10 @@ export interface NormalizedChatOverlayMessage {
   emotes: EmoteRange[];
   color: string;
   isSelf?: boolean;
+  /** True when the line came from the other channel's chat during shared chat. */
+  isSharedChat?: boolean;
+  /** The other channel's display name, when the host could resolve it. */
+  sourceChannel?: string;
 }
 
 /**
@@ -257,6 +263,8 @@ function normalizeV2(input: Record<string, unknown>): ChatOverlaySettings {
       blockedWords: stringList(filters.blockedWords, 200),
       blockedWordAction: oneOf(filters.blockedWordAction, ['drop', 'mask'], d.filters.blockedWordAction),
       minLength: int(filters.minLength, L.minLength, d.filters.minLength),
+      showSharedChat: bool(filters.showSharedChat, d.filters.showSharedChat),
+      showSharedSource: bool(filters.showSharedSource, d.filters.showSharedSource),
     },
     animation: {
       kind: oneOf(animation.kind, ['slide', 'fade', 'pop', 'glow', 'flip', 'off'], d.animation.kind),
@@ -346,6 +354,8 @@ export function normalizeChatOverlayMessage(value: Partial<ChatMessage> | null |
     emotes: normalizeEmoteRanges(input.emotes),
     color: color(input.color, ''),
     isSelf: input.isSelf === true || suppliedId.startsWith('self-'),
+    isSharedChat: input.isSharedChat === true,
+    sourceChannel: trimAndCap(input.sourceChannel, 64) || undefined,
   };
 }
 

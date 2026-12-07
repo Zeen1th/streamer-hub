@@ -290,7 +290,7 @@ export function createChatOverlayStore(
       // Filtering is applied here so the in-app preview and the OBS overlay
       // always agree on what is visible.
       const verdict = applyChatFilters(
-        { username: rawMessage.username ?? '', message: rawMessage.message ?? '' },
+        { username: rawMessage.username ?? '', message: rawMessage.message ?? '', shared: rawMessage.isSharedChat === true },
         state.settings.filters,
       );
       if (!verdict.visible) return;

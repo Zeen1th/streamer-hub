@@ -3,6 +3,8 @@ import type { ChatOverlayFilterSettings } from '../rpc/contracts';
 export interface FilterableMessage {
   username: string;
   message: string;
+  /** True when the line came from the other channel's chat during shared chat. */
+  shared?: boolean;
 }
 
 export type ChatFilterReason =
@@ -10,7 +12,8 @@ export type ChatFilterReason =
   | 'bot'
   | 'command'
   | 'blocked-word'
-  | 'too-short';
+  | 'too-short'
+  | 'shared';
 
 export type ChatFilterResult =
   | { visible: false; reason: ChatFilterReason }
@@ -29,6 +32,11 @@ export function applyChatFilters(
 ): ChatFilterResult {
   const username = typeof input.username === 'string' ? input.username : '';
   const original = typeof input.message === 'string' ? input.message : '';
+
+  // A whole source can be hidden: lines from the other channel during shared chat
+  if (filters.showSharedChat === false && input.shared === true) {
+    return { visible: false, reason: 'shared' };
+  }
 
   // A message the streamer listed is shown whoever sent it, for example one line of a hidden bot
   if (matchesAlwaysShowMessage(original, filters.alwaysShowMessages)) {
