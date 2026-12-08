@@ -7,11 +7,12 @@ import { AUTO_UPDATE_COUNTDOWN_SECONDS, decideAutoUpdate } from '../lib/autoUpda
 const AUTO_UPDATE_KEY = 'streamer-hub-auto-update';
 const ATTEMPT_KEY = 'streamer-hub-auto-update-attempt';
 
+/** Off unless the streamer turned it on: by default a new version only shows the update button in the title bar. */
 function loadAutoUpdate(): boolean {
   try {
-    return localStorage.getItem(AUTO_UPDATE_KEY) !== '0';
+    return localStorage.getItem(AUTO_UPDATE_KEY) === '1';
   } catch {
-    return true;
+    return false;
   }
 }
 

@@ -19,6 +19,27 @@ export interface ChangelogEntry {
 /** Newest first. */
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '0.4.34',
+    en: {
+      added: [
+        'Updates no longer install by themselves. The Update button at the top right shows when one is ready; automatic updates can be turned on in Settings.',
+      ],
+      fixed: [
+        'Commands moved into a folder went back out of it after restarting the app.',
+        'Timer commands could stop firing after Twitch reconnected, or while another long command was running.',
+      ],
+    },
+    ar: {
+      added: [
+        'التحديثات لم تعد تُثبَّت تلقائياً. يظهر زر التحديث أعلى اليمين عند توفره، ويمكن تفعيل التحديث التلقائي من الإعدادات.',
+      ],
+      fixed: [
+        'الأوامر المنقولة إلى مجلد كانت تخرج منه بعد إعادة فتح التطبيق.',
+        'أوامر المؤقت قد تتوقف عن العمل بعد إعادة اتصال تويتش، أو أثناء تشغيل أمر طويل آخر.',
+      ],
+    },
+  },
+  {
     version: '0.4.33',
     en: {
       added: [

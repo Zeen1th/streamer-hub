@@ -20,6 +20,18 @@ export function shouldFireTimer(check: TimerCheck): boolean {
   return check.chatLinesSince >= Math.max(0, check.minChatMessages);
 }
 
+/**
+ * Where a timer's countdown stands after chat was disconnected for `gapMs`. A short drop (Twitch reconnects now and
+ * then) only pauses it: the time offline does not count, but the minutes already waited are kept. A drop longer than
+ * the interval starts the countdown over, so a backlog is never fired on reconnect.
+ */
+export function resumeTimerAfterGap(lastFiredAt: number, gapMs: number, intervalMinutes: number, now: number): number {
+  const interval = Math.min(TIMER_MAX_INTERVAL_MINUTES, Math.max(TIMER_MIN_INTERVAL_MINUTES, intervalMinutes || TIMER_DEFAULT_INTERVAL_MINUTES));
+  if (gapMs <= 0) return lastFiredAt;
+  if (gapMs >= interval * 60_000) return now;
+  return Math.min(now, lastFiredAt + gapMs);
+}
+
 /** "30 min", "1 h", "1 h 30 min": how a timer interval reads in lists. */
 export function formatTimerInterval(minutes: number): string {
   const total = Math.max(1, Math.round(minutes));

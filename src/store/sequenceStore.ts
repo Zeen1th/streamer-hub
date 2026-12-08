@@ -41,7 +41,7 @@ import { useSettingsStore } from './settingsStore';
 import { useStatsStore } from './statsStore';
 import { userKey } from '../lib/stats';
 import { isShielded, protectedUserMessage } from '../lib/shield';
-import { shouldFireTimer, TIMER_DEFAULT_INTERVAL_MINUTES, TIMER_DEFAULT_MIN_CHAT_MESSAGES } from '../lib/sequenceTimers';
+import { resumeTimerAfterGap, shouldFireTimer, TIMER_DEFAULT_INTERVAL_MINUTES, TIMER_DEFAULT_MIN_CHAT_MESSAGES } from '../lib/sequenceTimers';
 import { insertIndexForIf, moveStepBlock, reorderStepBlock } from '../lib/stepGroups';
 import { useChatterStore } from './chatterStore';
 import { usePerksStore } from './perksStore';
@@ -462,7 +462,11 @@ const messageDeduplicator = new MessageDeduplicator(500);
 const redemptionDeduplicator = new TimedDeduplicator(2500);
 
 // Timer triggers: when each last ran and how many chat messages had arrived at that moment
-const timerRuntime = new Map<string, { lastFiredAt: number; linesAtFire: number }>();
+const timerRuntime = new Map<string, { lastFiredAt: number; linesAtFire: number; waitingLogged?: boolean }>();
+/** When chat went offline (null while connected): timers pause instead of starting over. */
+let timersOfflineSince: number | null = null;
+/** Every command running right now. Several can run at once (two timers with long waits, for example). */
+const runningSequenceIds = new Set<string>();
 let chatLineCounter = 0;
 
 export const useSequenceStore = create<SequenceState>((set, get) => ({
@@ -492,7 +496,9 @@ export const useSequenceStore = create<SequenceState>((set, get) => ({
 
   hydrate: (sequences) => {
     set({
+      // Spread first so fields not named below (folder, senderRole and any added later) survive a restart
       sequences: sequences.map((seq) => ({
+        ...seq,
         id: seq.id,
         enabled: seq.enabled ?? true,
         name: seq.name || 'New Sequence',
@@ -897,7 +903,7 @@ export const useSequenceStore = create<SequenceState>((set, get) => ({
 
     // Prevent re-entrant double execution if this sequence is already running. A video request sequence is the
     // exception: several viewers often ask at once, and the request queue (not the sequence) keeps them in order.
-    if (get().activeRunningSequenceId === id && videoRequestSteps([seq]).length === 0) {
+    if (runningSequenceIds.has(id) && videoRequestSteps([seq]).length === 0) {
       useLogStore.getState().add({ kind: 'trigger', message: `Sequence [${seq.name}] is already running, skipping duplicate trigger.` });
       return false;
     }
@@ -908,6 +914,7 @@ export const useSequenceStore = create<SequenceState>((set, get) => ({
       return false;
     }
 
+    runningSequenceIds.add(id);
     set((state) => ({
       activeRunningSequenceId: id,
       activeRunningStepIndex: 0,
@@ -1309,10 +1316,14 @@ export const useSequenceStore = create<SequenceState>((set, get) => ({
 
       return result.ok;
     } finally {
-      set({
-        activeRunningSequenceId: null,
-        activeRunningStepIndex: null,
-      });
+      runningSequenceIds.delete(id);
+      // Only clear the highlight if no other command took it over while this one ran
+      if (get().activeRunningSequenceId === id) {
+        set({
+          activeRunningSequenceId: null,
+          activeRunningStepIndex: null,
+        });
+      }
     }
   },
 
@@ -1353,34 +1364,46 @@ export const useSequenceStore = create<SequenceState>((set, get) => ({
 
   tickTimers: async () => {
     const connection = useConnectionStore.getState();
+    const now = Date.now();
     if (!connection.twitchConnected) {
-      // Everything restarts its interval after a reconnect instead of firing a backlog
-      timerRuntime.clear();
+      // Paused while offline; resumed (or started over after a long drop) on reconnect
+      if (timersOfflineSince === null) timersOfflineSince = now;
       return;
     }
-    const now = Date.now();
+    const offlineGap = timersOfflineSince === null ? 0 : now - timersOfflineSince;
+    timersOfflineSince = null;
     const seen = new Set<string>();
     for (const seq of get().sequences) {
       if (!seq.enabled) continue;
       for (const trigger of normalizeTriggers(seq)) {
         if (trigger.type !== 'timer' || !trigger.enabled) continue;
         seen.add(trigger.id);
-        const runtime = timerRuntime.get(trigger.id);
+        const intervalMinutes = trigger.intervalMinutes ?? TIMER_DEFAULT_INTERVAL_MINUTES;
+        const minChatMessages = trigger.minChatMessages ?? TIMER_DEFAULT_MIN_CHAT_MESSAGES;
+        let runtime = timerRuntime.get(trigger.id);
         if (!runtime) {
           timerRuntime.set(trigger.id, { lastFiredAt: now, linesAtFire: chatLineCounter });
           continue;
         }
-        const due = shouldFireTimer({
-          intervalMinutes: trigger.intervalMinutes ?? TIMER_DEFAULT_INTERVAL_MINUTES,
-          minChatMessages: trigger.minChatMessages ?? TIMER_DEFAULT_MIN_CHAT_MESSAGES,
-          lastFiredAt: runtime.lastFiredAt,
-          now,
-          chatLinesSince: chatLineCounter - runtime.linesAtFire,
-        });
-        if (!due) continue;
+        if (offlineGap > 0) {
+          runtime = { ...runtime, lastFiredAt: resumeTimerAfterGap(runtime.lastFiredAt, offlineGap, intervalMinutes, now) };
+          timerRuntime.set(trigger.id, runtime);
+        }
+        const chatLinesSince = chatLineCounter - runtime.linesAtFire;
+        const due = shouldFireTimer({ intervalMinutes, minChatMessages, lastFiredAt: runtime.lastFiredAt, now, chatLinesSince });
+        if (!due) {
+          // Time is up but chat has been too quiet: say so once, so a timer that "never fires" can be explained
+          const timeUp = shouldFireTimer({ intervalMinutes, minChatMessages: 0, lastFiredAt: runtime.lastFiredAt, now, chatLinesSince });
+          if (timeUp && !runtime.waitingLogged) {
+            timerRuntime.set(trigger.id, { ...runtime, waitingLogged: true });
+            useLogStore.getState().add({ kind: 'trigger', message: `Timer [${seq.name}] is waiting for chat: ${chatLinesSince}/${minChatMessages} messages since it last ran.` });
+          }
+          continue;
+        }
         timerRuntime.set(trigger.id, { lastFiredAt: now, linesAtFire: chatLineCounter });
         const channel = connection.twitchChannel?.replace(/^#+/, '') || 'Streamer';
-        await get().runSequence(seq.id, { username: channel, userLogin: channel.toLowerCase(), source: 'timer', userInput: '' });
+        // Not awaited: a timer whose command waits a long time must not hold up the other timers
+        void get().runSequence(seq.id, { username: channel, userLogin: channel.toLowerCase(), source: 'timer', userInput: '' });
       }
     }
     // Forget timers that were deleted or switched off
