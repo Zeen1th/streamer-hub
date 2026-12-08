@@ -72,6 +72,9 @@ export function ChatMessageCard({
     settings.filters.showSharedSource &&
     message.isSharedChat === true &&
     !!message.sourceChannel;
+  // Like Twitch: the other channel's picture leads the line; its name only while the picture is unknown or broken
+  const [sharedAvatarFailed, setSharedAvatarFailed] = React.useState(false);
+  const sharedAvatar = showSharedSource && message.sourceAvatarUrl && !sharedAvatarFailed ? message.sourceAvatarUrl : null;
   const showHeader = showUsername || showBadge || showSharedSource;
   const avatarMode = settings.avatar.show ? (identityDir === 'rtl' ? 'right' : 'left') : 'none';
 
@@ -119,6 +122,16 @@ export function ChatMessageCard({
       <div className="co-copy" data-dir={identityDir}>
         {showHeader && (
           <div className="co-header" data-dir={identityDir} dir={identityDir}>
+            {sharedAvatar && (
+              <img
+                className="co-shared-avatar"
+                src={twitchAvatarUrl(sharedAvatar)}
+                alt={message.sourceChannel}
+                title={message.sourceChannel}
+                referrerPolicy="no-referrer"
+                onError={() => setSharedAvatarFailed(true)}
+              />
+            )}
             {showUsername && (
               <span className="co-username" dir="auto" style={usernameStyle} {...partProps('username')}>
                 {message.username}
@@ -134,7 +147,7 @@ export function ChatMessageCard({
                 {badge}
               </span>
             )}
-            {showSharedSource && (
+            {showSharedSource && !sharedAvatar && (
               <span className="co-shared" dir="auto" title={message.sourceChannel}>
                 {lang === 'ar' ? 'عبر' : 'via'} {message.sourceChannel}
               </span>

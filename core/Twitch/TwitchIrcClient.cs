@@ -1490,16 +1490,39 @@ public sealed class TwitchIrcClient : ITwitchClient
                 await SendAsync($"JOIN #{_channel}").ConfigureAwait(false);
                 SetState(TwitchState.Connected);
                 delay = TimeSpan.FromSeconds(1);
-                string? line;
-                while (!_cts.IsCancellationRequested && (line = await reader.ReadLineAsync().ConfigureAwait(false)) is not null)
+                Interlocked.Exchange(ref _lastLineAt, Environment.TickCount64);
+                using var connection = CancellationTokenSource.CreateLinkedTokenSource(_cts.Token);
+                var watchdog = WatchForSilenceAsync(tcp, connection.Token);
+                try
                 {
-                    try
+                    string? line;
+                    while (!_cts.IsCancellationRequested && (line = await reader.ReadLineAsync().ConfigureAwait(false)) is not null)
                     {
-                        ProcessLine(line);
+                        Interlocked.Exchange(ref _lastLineAt, Environment.TickCount64);
+                        try
+                        {
+                            ProcessLine(line);
+                        }
+                        catch
+                        {
+                        }
                     }
-                    catch
-                    {
-                    }
+                }
+                finally
+                {
+                    connection.Cancel();
+                    try { tcp.Dispose(); } catch { }
+                    try { await watchdog.ConfigureAwait(false); } catch { }
+                }
+
+                // Twitch closed the connection. After a refused login, reconnect only with a fresh token, so an
+                // expired one does not loop forever
+                if (_state == TwitchState.AuthFailed && !_cts.IsCancellationRequested)
+                {
+                    string? fresh = null;
+                    try { fresh = TokenRefreshRequested is null ? null : await TokenRefreshRequested().ConfigureAwait(false); } catch { }
+                    if (string.IsNullOrWhiteSpace(fresh)) break;
+                    _accessToken = fresh;
                 }
             }
             catch (OperationCanceledException)
@@ -1525,6 +1548,54 @@ public sealed class TwitchIrcClient : ITwitchClient
             }
         }
         SetState(TwitchState.Stopped);
+    }
+
+    /// <summary>When the last line arrived (Environment.TickCount64). Twitch sends a PING about every five minutes.</summary>
+    private long _lastLineAt;
+
+    /// <summary>After this long without a line, the app sends its own PING.</summary>
+    private static readonly TimeSpan ChatQuietBeforePing = TimeSpan.FromSeconds(90);
+    /// <summary>Twitch answers a PING within seconds; no line at all this long after one means the connection is dead.</summary>
+    private static readonly TimeSpan ChatPingAnswerLimit = TimeSpan.FromSeconds(30);
+
+    /// <summary>
+    /// A chat connection can die without closing (sleep, Wi-Fi or network change, router): reading then waits
+    /// forever while the app shows Connected, and chat, commands and the chat overlay all go silent. This pings
+    /// Twitch when chat has been quiet and closes the connection when no answer comes, so the loop reconnects.
+    /// </summary>
+    private async Task WatchForSilenceAsync(TcpClient tcp, CancellationToken ct)
+    {
+        long pingSentAt = 0;
+        try
+        {
+            while (!ct.IsCancellationRequested)
+            {
+                await Task.Delay(TimeSpan.FromSeconds(10), ct).ConfigureAwait(false);
+                var now = Environment.TickCount64;
+                var last = Interlocked.Read(ref _lastLineAt);
+                if (pingSentAt != 0 && last >= pingSentAt)
+                {
+                    pingSentAt = 0; // answered
+                }
+                if (pingSentAt == 0)
+                {
+                    if (now - last >= ChatQuietBeforePing.TotalMilliseconds)
+                    {
+                        pingSentAt = now;
+                        await SendAsync("PING :streamerhub").ConfigureAwait(false);
+                    }
+                }
+                else if (now - pingSentAt >= ChatPingAnswerLimit.TotalMilliseconds)
+                {
+                    Info?.Invoke(new TwitchInfo("chat-stalled", null));
+                    try { tcp.Close(); } catch { }
+                    return;
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
     }
 
     private void ProcessLine(string line)

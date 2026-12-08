@@ -126,6 +126,8 @@ export interface NormalizedChatOverlayMessage {
   isSharedChat?: boolean;
   /** The other channel's display name, when the host could resolve it. */
   sourceChannel?: string;
+  /** The other channel's profile picture, when the host could resolve it. */
+  sourceAvatarUrl?: string;
 }
 
 /**
@@ -356,6 +358,7 @@ export function normalizeChatOverlayMessage(value: Partial<ChatMessage> | null |
     isSelf: input.isSelf === true || suppliedId.startsWith('self-'),
     isSharedChat: input.isSharedChat === true,
     sourceChannel: trimAndCap(input.sourceChannel, 64) || undefined,
+    sourceAvatarUrl: input.sourceAvatarUrl ? normalizeOptionalImageUrl(input.sourceAvatarUrl) : undefined,
   };
 }
 
@@ -474,6 +477,12 @@ function normalizeAvatarUrl(value: unknown): string {
   } catch {
     return CHAT_OVERLAY_AVATAR_FALLBACK;
   }
+}
+
+/** Like normalizeAvatarUrl, but nothing (not the placeholder) when the URL is missing or unsafe. */
+function normalizeOptionalImageUrl(value: unknown): string | undefined {
+  const url = normalizeAvatarUrl(value);
+  return url === CHAT_OVERLAY_AVATAR_FALLBACK ? undefined : url;
 }
 
 function buildFallbackMessageId(): string {

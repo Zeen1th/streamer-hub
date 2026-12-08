@@ -19,6 +19,29 @@ export interface ChangelogEntry {
 /** Newest first. */
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '0.4.35',
+    en: {
+      added: [
+        'Reorder commands: drag one between others, use Alt+Up / Alt+Down, or Move up / Move down in the right-click menu.',
+        "Shared chat lines in the chat overlay start with the other channel's picture, like Twitch chat.",
+      ],
+      fixed: [
+        'The app could stay connected but stop catching chat, redemptions, follows and raids after a network drop or a long stream. It now notices and reconnects.',
+        'Commands and timers slowed down while the window was minimized.',
+      ],
+    },
+    ar: {
+      added: [
+        'ترتيب الأوامر: اسحب الأمر بين الأوامر الأخرى، أو استخدم Alt+أعلى / Alt+أسفل، أو نقل للأعلى / للأسفل من قائمة الزر الأيمن.',
+        'رسائل الشات المشترك في واجهة الشات تبدأ بصورة القناة الأخرى، كما في شات تويتش.',
+      ],
+      fixed: [
+        'قد يبقى التطبيق متصلاً لكنه يتوقف عن التقاط الشات والاستبدالات والمتابعات والغارات بعد انقطاع الشبكة أو بث طويل. أصبح ينتبه لذلك ويعيد الاتصال.',
+        'الأوامر والمؤقتات كانت تبطئ عند تصغير النافذة.',
+      ],
+    },
+  },
+  {
     version: '0.4.34',
     en: {
       added: [

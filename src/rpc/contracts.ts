@@ -859,6 +859,8 @@ export interface ChatMessage {
   sourceRoomId?: string;
   /** Display name of the other channel in a shared chat session, resolved by the host. */
   sourceChannel?: string;
+  /** Profile picture of the other channel in a shared chat session, resolved by the host. */
+  sourceAvatarUrl?: string;
   /** True when the line came from the other channel's chat during shared chat. */
   isSharedChat?: boolean;
   /** From the IRC `emotes` tag. Absent or empty when the message has none. */

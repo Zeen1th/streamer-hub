@@ -15,8 +15,9 @@ import { useSequenceStore } from './sequenceStore';
 
 /*
  * Folders on the Commands page. Membership is the `folder` name saved on each command (so it travels with profiles,
- * backups and shared files); this store keeps, per command profile, the folder order, empty folders and which folders
- * are closed. Losing it only loses empty folders and the order: folders that hold commands come back from the commands.
+ * backups and shared files); this store keeps, per command profile, the folder order, empty folders, which folders
+ * are closed and the order of the commands themselves. Losing it only loses empty folders and the orders: folders that
+ * hold commands come back from the commands.
  */
 
 const KEY = 'streamer-hub-command-folders-v1';
@@ -24,6 +25,8 @@ const KEY = 'streamer-hub-command-folders-v1';
 interface ProfileFolders {
   folders: string[];
   collapsed: string[];
+  /** Command row ids (like "sequence:<id>") in the order the streamer arranged them. */
+  order: string[];
 }
 
 type Saved = Record<string, ProfileFolders>;
@@ -36,7 +39,8 @@ function load(): Saved {
     const out: Saved = {};
     for (const [id, value] of Object.entries(raw as Record<string, Partial<ProfileFolders>>)) {
       const strings = (list: unknown) => (Array.isArray(list) ? list.map(cleanFolderName).filter(Boolean) : []);
-      out[id] = { folders: strings(value?.folders), collapsed: strings(value?.collapsed) };
+      const ids = Array.isArray(value?.order) ? value.order.filter((x): x is string => typeof x === 'string' && x.length > 0) : [];
+      out[id] = { folders: strings(value?.folders), collapsed: strings(value?.collapsed), order: ids };
     }
     return out;
   } catch {
@@ -52,7 +56,7 @@ function save(saved: Saved) {
   }
 }
 
-const EMPTY: ProfileFolders = { folders: [], collapsed: [] };
+const EMPTY: ProfileFolders = { folders: [], collapsed: [], order: [] };
 
 /** Puts commands into a folder (or out of any with undefined), each through its own store so it is saved. */
 export function setCommandsFolder(rows: readonly Pick<CommandRow, 'sourceKind' | 'sourceId'>[], folder: string | undefined) {
@@ -77,6 +81,8 @@ interface CommandFolderState {
   toggleCollapsed(name: string): void;
   /** Makes sure a folder a command names is in the saved list (for imported commands). */
   remember(names: readonly string[]): void;
+  /** Saves the order of the commands (every command row id, in order). */
+  setOrder(ids: readonly string[]): void;
 }
 
 export const useCommandFolderStore = create<CommandFolderState>((set, get) => {
@@ -99,12 +105,12 @@ export const useCommandFolderStore = create<CommandFolderState>((set, get) => {
       const next = renameFolderInList(list, from, to);
       if (!next) return false;
       const clean = cleanFolderName(to);
-      update((p) => ({ folders: next, collapsed: p.collapsed.map((c) => (same(c, from) ? clean : c)) }));
+      update((p) => ({ ...p, folders: next, collapsed: p.collapsed.map((c) => (same(c, from) ? clean : c)) }));
       setCommandsFolder(rowsInFolder(allRows, from), clean);
       return true;
     },
     remove: (name, allRows) => {
-      update((p) => ({ folders: removeFolderFromList(p.folders, name), collapsed: p.collapsed.filter((c) => !same(c, name)) }));
+      update((p) => ({ ...p, folders: removeFolderFromList(p.folders, name), collapsed: p.collapsed.filter((c) => !same(c, name)) }));
       setCommandsFolder(rowsInFolder(allRows, name), undefined);
     },
     nudge: (name, direction) => update((p) => ({ ...p, folders: nudgeFolder(p.folders, name, direction) })),
@@ -118,5 +124,6 @@ export const useCommandFolderStore = create<CommandFolderState>((set, get) => {
       const missing = names.filter((n) => !current.some((f) => same(f, n)));
       if (missing.length) update((p) => ({ ...p, folders: missing.reduce(addFolder, p.folders) }));
     },
+    setOrder: (ids) => update((p) => ({ ...p, order: [...ids] })),
   };
 });

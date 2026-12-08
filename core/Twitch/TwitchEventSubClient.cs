@@ -1,3 +1,4 @@
+using System.Net;
 using System.Net.Http.Headers;
 using System.Net.WebSockets;
 using System.Text;
@@ -30,6 +31,22 @@ public sealed class TwitchEventSubClient : IAsyncDisposable
     public event Action<TwitchRaidEvent>? RaidReceived;
     public event Action<TwitchFollowEvent>? FollowReceived;
     public event Action<string>? LogMessage;
+
+    /// <summary>The streamer's saved access token right now; read on every (re)connect so a refreshed token is used.</summary>
+    public Func<string?>? CurrentToken { get; set; }
+
+    /// <summary>Called with the token Twitch refused; returns a fresh one, or null when refreshing failed.</summary>
+    public Func<string, Task<string?>>? TokenRefreshRequested { get; set; }
+
+    /// <summary>
+    /// How long the socket may stay silent before it counts as dead. Twitch sends a keepalive every
+    /// keepalive_timeout_seconds (10 by default) when nothing else happens; a few seconds of slack covers lag.
+    /// Before the welcome message arrives, a longer wait is allowed.
+    /// </summary>
+    private TimeSpan _silenceLimit = TimeSpan.FromSeconds(30);
+    private volatile bool _subscribed;
+    /// <summary>A refresh already failed on this connection: the other subscriptions do not ask again.</summary>
+    private bool _refreshFailed;
 
     public void Connect(string accessToken, string broadcasterUserId)
     {
@@ -83,8 +100,9 @@ public sealed class TwitchEventSubClient : IAsyncDisposable
                 Log("Twitch EventSub connecting...");
                 await ws.ConnectAsync(EventSubWsUri, ct).ConfigureAwait(false);
                 Log("Twitch EventSub WebSocket connected.");
-                backoffMs = 1000;
+                _subscribed = false;
 
+                _silenceLimit = TimeSpan.FromSeconds(30);
                 var buffer = new byte[16384];
                 var ms = new MemoryStream();
 
@@ -94,7 +112,7 @@ public sealed class TwitchEventSubClient : IAsyncDisposable
                     WebSocketReceiveResult result;
                     do
                     {
-                        result = await ws.ReceiveAsync(new ArraySegment<byte>(buffer), ct).ConfigureAwait(false);
+                        result = await ReceiveWithinAsync(ws, buffer, ct).ConfigureAwait(false);
                         if (result.MessageType == WebSocketMessageType.Close)
                         {
                             await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "Closing", ct).ConfigureAwait(false);
@@ -118,6 +136,9 @@ public sealed class TwitchEventSubClient : IAsyncDisposable
                 Log($"Twitch EventSub error: {ex.Message}");
             }
 
+            // Only a connection that got events going resets the wait; one Twitch closed for having no subscription
+            // (refused token) backs off instead of retrying every few seconds
+            if (_subscribed) backoffMs = 1000;
             if (!ct.IsCancellationRequested)
             {
                 try
@@ -131,6 +152,30 @@ public sealed class TwitchEventSubClient : IAsyncDisposable
                 }
             }
         }
+    }
+
+    /// <summary>
+    /// One receive that gives up when the socket stays silent past the keepalive window. A connection that died
+    /// without closing (sleep, Wi-Fi change, router) would otherwise wait forever while looking connected.
+    /// </summary>
+    private async Task<WebSocketReceiveResult> ReceiveWithinAsync(ClientWebSocket ws, byte[] buffer, CancellationToken ct)
+    {
+        using var silence = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        silence.CancelAfter(_silenceLimit);
+        try
+        {
+            return await ws.ReceiveAsync(new ArraySegment<byte>(buffer), silence.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            throw new TimeoutException($"no keepalive from Twitch for {(int)_silenceLimit.TotalSeconds}s, reconnecting");
+        }
+    }
+
+    private void ReadKeepalive(JsonElement session)
+    {
+        var seconds = session.TryGetProperty("keepalive_timeout_seconds", out var k) && k.TryGetInt32(out var v) ? v : 10;
+        _silenceLimit = TimeSpan.FromSeconds(Math.Clamp(seconds, 10, 600) + 10);
     }
 
     private async Task HandleMessageAsync(string json, CancellationToken ct)
@@ -152,10 +197,16 @@ public sealed class TwitchEventSubClient : IAsyncDisposable
                     if (!string.IsNullOrWhiteSpace(sessionId))
                     {
                         Log($"Twitch EventSub session welcome received. SessionId: {sessionId}");
-                        await SubscribeRedemptionsAsync(sessionId, ct).ConfigureAwait(false);
-                        await SubscribeChannelUpdateAsync(sessionId, ct).ConfigureAwait(false);
-                        await SubscribeRaidAsync(sessionId, ct).ConfigureAwait(false);
-                        await SubscribeFollowAsync(sessionId, ct).ConfigureAwait(false);
+                        ReadKeepalive(session);
+                        _refreshFailed = false;
+                        // The saved token may have been refreshed since Connect (by chat or a Helix call)
+                        var current = CurrentToken?.Invoke();
+                        if (!string.IsNullOrWhiteSpace(current)) _accessToken = current;
+                        var id = _broadcasterUserId;
+                        await SubscribeAsync(sessionId, "channel.channel_points_custom_reward_redemption.add", "1", new { broadcaster_user_id = id }, "Channel Points redemptions", ct).ConfigureAwait(false);
+                        await SubscribeAsync(sessionId, "channel.update", "2", new { broadcaster_user_id = id }, "channel update events", ct).ConfigureAwait(false);
+                        await SubscribeAsync(sessionId, "channel.raid", "1", new { to_broadcaster_user_id = id }, "channel raid events", ct).ConfigureAwait(false);
+                        await SubscribeAsync(sessionId, "channel.follow", "2", new { broadcaster_user_id = id, moderator_user_id = id }, "channel follow events", ct).ConfigureAwait(false);
                     }
                 }
             }
@@ -239,184 +290,67 @@ public sealed class TwitchEventSubClient : IAsyncDisposable
         }
     }
 
-    private async Task SubscribeRedemptionsAsync(string sessionId, CancellationToken ct)
+    /// <summary>
+    /// Subscribes this session to one event type. On a 401 the token is refreshed once and the call retried, so an
+    /// access token that expired while the app ran (they last about four hours) does not leave events dead.
+    /// </summary>
+    private async Task<bool> SubscribeAsync(string sessionId, string type, string version, object condition, string label, CancellationToken ct)
     {
-        if (string.IsNullOrWhiteSpace(_accessToken) || string.IsNullOrWhiteSpace(_broadcasterUserId)) return;
+        if (string.IsNullOrWhiteSpace(_accessToken) || string.IsNullOrWhiteSpace(_broadcasterUserId)) return false;
 
         try
         {
-            var body = new
+            var body = JsonSerializer.Serialize(new
             {
-                type = "channel.channel_points_custom_reward_redemption.add",
-                version = "1",
-                condition = new
+                type,
+                version,
+                condition,
+                transport = new { method = "websocket", session_id = sessionId },
+            });
+
+            for (var attempt = 0; ; attempt++)
+            {
+                var token = _accessToken;
+                using var request = new HttpRequestMessage(HttpMethod.Post, "https://api.twitch.tv/helix/eventsub/subscriptions")
                 {
-                    broadcaster_user_id = _broadcasterUserId,
-                },
-                transport = new
+                    Content = new StringContent(body, Encoding.UTF8, "application/json")
+                };
+                request.Headers.TryAddWithoutValidation("Client-Id", TwitchConstants.ClientId);
+                request.Headers.TryAddWithoutValidation("Authorization", $"Bearer {token}");
+
+                using var response = await Http.SendAsync(request, ct).ConfigureAwait(false);
+                if (response.IsSuccessStatusCode)
                 {
-                    method = "websocket",
-                    session_id = sessionId,
+                    _subscribed = true;
+                    Log($"Subscribed to Twitch {label} successfully.");
+                    return true;
                 }
-            };
 
-            using var request = new HttpRequestMessage(HttpMethod.Post, "https://api.twitch.tv/helix/eventsub/subscriptions")
-            {
-                Content = new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json")
-            };
-            request.Headers.TryAddWithoutValidation("Client-Id", TwitchConstants.ClientId);
-            request.Headers.TryAddWithoutValidation("Authorization", $"Bearer {_accessToken}");
+                if (response.StatusCode == HttpStatusCode.Unauthorized && attempt == 0 && !_refreshFailed && TokenRefreshRequested is not null)
+                {
+                    string? fresh = null;
+                    try { fresh = await TokenRefreshRequested(token).ConfigureAwait(false); } catch { }
+                    _refreshFailed = string.IsNullOrWhiteSpace(fresh);
+                    if (!string.IsNullOrWhiteSpace(fresh))
+                    {
+                        _accessToken = fresh;
+                        continue;
+                    }
+                }
 
-            using var response = await Http.SendAsync(request, ct).ConfigureAwait(false);
-            if (response.IsSuccessStatusCode)
-            {
-                Log("Subscribed to Twitch Channel Points redemptions successfully.");
-            }
-            else
-            {
                 var error = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-                Log($"Failed to subscribe to channel points redemptions: {response.StatusCode} - {error}");
+                Log($"Failed to subscribe to {label}: {response.StatusCode} - {error}");
+                return false;
             }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
         }
         catch (Exception ex)
         {
-            Log($"Error subscribing to channel points redemptions: {ex.Message}");
-        }
-    }
-
-    private async Task SubscribeChannelUpdateAsync(string sessionId, CancellationToken ct)
-    {
-        if (string.IsNullOrWhiteSpace(_accessToken) || string.IsNullOrWhiteSpace(_broadcasterUserId)) return;
-
-        try
-        {
-            var body = new
-            {
-                type = "channel.update",
-                version = "2",
-                condition = new
-                {
-                    broadcaster_user_id = _broadcasterUserId,
-                },
-                transport = new
-                {
-                    method = "websocket",
-                    session_id = sessionId,
-                }
-            };
-
-            using var request = new HttpRequestMessage(HttpMethod.Post, "https://api.twitch.tv/helix/eventsub/subscriptions")
-            {
-                Content = new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json")
-            };
-            request.Headers.TryAddWithoutValidation("Client-Id", TwitchConstants.ClientId);
-            request.Headers.TryAddWithoutValidation("Authorization", $"Bearer {_accessToken}");
-
-            using var response = await Http.SendAsync(request, ct).ConfigureAwait(false);
-            if (response.IsSuccessStatusCode)
-            {
-                Log("Subscribed to Twitch channel update events successfully.");
-            }
-            else
-            {
-                var error = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-                Log($"Failed to subscribe to channel update events: {response.StatusCode} - {error}");
-            }
-        }
-        catch (Exception ex)
-        {
-            Log($"Error subscribing to channel update events: {ex.Message}");
-        }
-    }
-
-    private async Task SubscribeRaidAsync(string sessionId, CancellationToken ct)
-    {
-        if (string.IsNullOrWhiteSpace(_accessToken) || string.IsNullOrWhiteSpace(_broadcasterUserId)) return;
-
-        try
-        {
-            var body = new
-            {
-                type = "channel.raid",
-                version = "1",
-                condition = new
-                {
-                    to_broadcaster_user_id = _broadcasterUserId,
-                },
-                transport = new
-                {
-                    method = "websocket",
-                    session_id = sessionId,
-                }
-            };
-
-            using var request = new HttpRequestMessage(HttpMethod.Post, "https://api.twitch.tv/helix/eventsub/subscriptions")
-            {
-                Content = new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json")
-            };
-            request.Headers.TryAddWithoutValidation("Client-Id", TwitchConstants.ClientId);
-            request.Headers.TryAddWithoutValidation("Authorization", $"Bearer {_accessToken}");
-
-            using var response = await Http.SendAsync(request, ct).ConfigureAwait(false);
-            if (response.IsSuccessStatusCode)
-            {
-                Log("Subscribed to Twitch channel raid events successfully.");
-            }
-            else
-            {
-                var error = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-                Log($"Failed to subscribe to channel raid events: {response.StatusCode} - {error}");
-            }
-        }
-        catch (Exception ex)
-        {
-            Log($"Error subscribing to channel raid events: {ex.Message}");
-        }
-    }
-
-    private async Task SubscribeFollowAsync(string sessionId, CancellationToken ct)
-    {
-        if (string.IsNullOrWhiteSpace(_accessToken) || string.IsNullOrWhiteSpace(_broadcasterUserId)) return;
-
-        try
-        {
-            var body = new
-            {
-                type = "channel.follow",
-                version = "2",
-                condition = new
-                {
-                    broadcaster_user_id = _broadcasterUserId,
-                    moderator_user_id = _broadcasterUserId,
-                },
-                transport = new
-                {
-                    method = "websocket",
-                    session_id = sessionId,
-                }
-            };
-
-            using var request = new HttpRequestMessage(HttpMethod.Post, "https://api.twitch.tv/helix/eventsub/subscriptions")
-            {
-                Content = new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json")
-            };
-            request.Headers.TryAddWithoutValidation("Client-Id", TwitchConstants.ClientId);
-            request.Headers.TryAddWithoutValidation("Authorization", $"Bearer {_accessToken}");
-
-            using var response = await Http.SendAsync(request, ct).ConfigureAwait(false);
-            if (response.IsSuccessStatusCode)
-            {
-                Log("Subscribed to Twitch channel follow events successfully.");
-            }
-            else
-            {
-                var error = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-                Log($"Failed to subscribe to channel follow events: {response.StatusCode} - {error}");
-            }
-        }
-        catch (Exception ex)
-        {
-            Log($"Error subscribing to channel follow events: {ex.Message}");
+            Log($"Error subscribing to {label}: {ex.Message}");
+            return false;
         }
     }
 

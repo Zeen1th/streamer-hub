@@ -328,7 +328,14 @@ public sealed class MainForm : Form
 
         var environmentOptions = new CoreWebView2EnvironmentOptions();
         var debugPort = Environment.GetEnvironmentVariable("STREAMERHUB_DEBUG_PORT");
-        var browserArgs = "--disable-http-cache";
+        // The app does its work (commands, waits, timers) in this page even while it sits in the tray. Hidden, the
+        // browser would treat it like a background tab: timers slowed to once a second, and after five minutes
+        // to once a minute. These keep it running at full speed when the window is hidden or covered.
+        var browserArgs = "--disable-http-cache"
+            + " --disable-background-timer-throttling"
+            + " --disable-renderer-backgrounding"
+            + " --disable-backgrounding-occluded-windows"
+            + " --disable-features=IntensiveWakeUpThrottling,CalculateNativeWinOcclusion";
         if (!string.IsNullOrEmpty(debugPort))
         {
             browserArgs += $" --remote-debugging-port={debugPort}";

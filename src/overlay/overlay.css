@@ -170,7 +170,18 @@
   vertical-align: middle;
 }
 
-/* The other channel's name on a shared-chat line, when the streamer switches it on */
+/* Shared chat, as Twitch shows it: the other channel's picture, badge-sized, at the start of the line */
+.co-shared-avatar {
+  width: calc(var(--co-badge-size) * 1.6);
+  height: calc(var(--co-badge-size) * 1.6);
+  flex: none;
+  border-radius: 0.3em;
+  object-fit: cover;
+  vertical-align: middle;
+  box-shadow: 0 0 0 1px rgb(255 255 255 / 0.14);
+}
+
+/* The other channel's name on a shared-chat line, until its picture is known */
 .co-shared {
   font-family: var(--co-username-font);
   font-size: calc(var(--co-badge-size) * 0.92);

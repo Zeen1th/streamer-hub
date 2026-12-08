@@ -672,6 +672,16 @@ channel's viewers could run commands, count in stats and even be credited as our
 - **Command test bar:** when the command has its own sender, the test bar shows that account ("@bot · this command") instead of the app-wide Bot / Host switch.
 - Not tested against real Twitch yet (only the browser mock and unit tests). Reconnect cannot be tried in the mock: mock bots are always online.
 
+## 6g. "Open but does nothing" (fixed 2026-12-08, after v0.4.34)
+
+Owner report: the app sat in the tray, connected, but caught nothing (no commands, no chat overlay, no clips). Three causes, each verified:
+
+- **EventSub kept a stale token.** `TwitchEventSubClient` stored the access token from `Connect` and never updated it. Once a token refresh happened elsewhere and the old token expired, every reconnect got 401 on all subscriptions, and Twitch closed the unused socket after 10 s, forever (logs: 2026-09-25, 10-08, 10-15, 12-08). Now it reads `CurrentToken` (the saved token) on every welcome, refreshes once per connection on 401 (`TokenRefreshRequested`), and only resets its backoff after a subscription works. The four subscribe methods are one `SubscribeAsync`.
+- **Dead connections looked connected.** Chat (`TwitchIrcClient.LoopAsync`) and EventSub waited for data with no limit, so a socket killed by sleep or a network change hung while the state stayed Connected. Chat: `WatchForSilenceAsync` sends its own PING after 90 s of quiet and closes the socket if nothing comes back within 30 s (log key `chat-stalled`). EventSub: each receive gives up after the session's keepalive time + 10 s. A refused chat login now refreshes the token once instead of reconnecting with the same token.
+- **Minimized window throttled the page.** Measured in a WebView2 test: minimized, timers dropped to 1/s (and Chromium goes to 1/min after 5 min); hidden to tray stayed visible and full speed. `MainForm` now passes the Chromium flags that turn background/occlusion throttling off.
+
+Token refresh for the streamer is now single-flight (`RefreshStreamerTokenAsync`), since Twitch refresh tokens work once. Verified against real Twitch with a throwaway harness (fake token: one refresh ask, backoff 1-2-4-8 s; anonymous chat on a quiet channel: watchdog ping answered at ~100 s, no false reconnect). Not verified: a real dropped network in the live app.
+
 ## 7. Where an earlier session ended (v0.4.8 to v0.4.13)
 
 Shipped in order: If/Else + nested display, duel protected viewers (per-viewer replies), commands table + slim inspector, 110% default scale + native WebView zoom + steady slider, auto-updates + What's New, Run Another Sequence, repeating timers, scrollable studio menus, Undo/Redo, the chat box work (slash commands, emote picker/suggestions, 7TV global, gifts strip), and v0.4.12 (customizable Home dashboard with leaderboards, the Fluent theme with native Mica, shield for Smart Timeout/Timeout/Ban, play-then-shield duels), and v0.4.13 (settings durability, automatic backups and a Restore button). Feature details are in sections 2.6b to 2.6m.

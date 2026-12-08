@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, ChevronDown, ChevronRight, ChevronUp, Coins, CornerDownRight, Folder, FolderInput, FolderOpen, FolderOutput, FolderPlus, Heart, MessageSquare, Redo2, Undo2, Copy, Layers, Minus, Pencil, Play, Plus, RotateCcw, Search, Sparkles, Tally5, Timer, Trash2, TriangleAlert, Tv, Users, X, Zap, type LucideIcon } from 'lucide-react';
 import { allFolders, cleanFolderName, groupRowsByFolder, nextFolderName } from '../../lib/commandFolders';
 import { setCommandsFolder, useCommandFolderStore } from '../../store/commandFolderStore';
+import { applyCommandOrder, moveCommands, nudgeCommand } from '../../lib/commandOrder';
 import type { CommandSequence, CounterAction, PermissionLevel, SequenceStep } from '../../rpc/contracts';
 import { SUB_ACTIONS } from '../../lib/subActionCatalog';
 import { triggerChatCommands } from '../../lib/triggerCommands';
@@ -240,9 +241,9 @@ export function CommandsView() {
     return () => observer.disconnect();
   }, []);
 
+  const commandOrder = useCommandFolderStore((s) => s.current().order);
   const rows = useMemo(
-    () =>
-      projectCommands({
+    () => applyCommandOrder(projectCommands({
         counters,
         replies,
         sequences,
@@ -250,8 +251,8 @@ export function CommandsView() {
         replyLastTriggeredAt,
         sequenceLastTriggeredAt,
         obsErrors: obsStatus,
-      }),
-    [counters, replies, sequences, counterLastTriggeredAt, replyLastTriggeredAt, sequenceLastTriggeredAt, obsStatus],
+      }), commandOrder),
+    [counters, replies, sequences, counterLastTriggeredAt, replyLastTriggeredAt, sequenceLastTriggeredAt, obsStatus, commandOrder],
   );
   const visibleRows = useMemo(() => filterCommands(rows, group, query), [rows, group, query]);
   const selectedRows = rows.filter((row) => selected.includes(row.id));
@@ -674,6 +675,8 @@ function CommandTable({
   const folderState = useCommandFolderStore((s) => s.current());
   const [dragging, setDragging] = useState<string[] | null>(null);
   const [dropTarget, setDropTarget] = useState<string | null>(null);
+  /** Where a dragged command would land: before or after this card. */
+  const [insertAt, setInsertAt] = useState<{ id: string; place: 'before' | 'after' } | null>(null);
   const folders = useMemo(() => allFolders(folderState.folders, allRows), [folderState.folders, allRows]);
   const { sections, loose } = useMemo(() => groupRowsByFolder(folders, rows, filtered), [folders, rows, filtered]);
   const select = (row: CommandRow, modified: boolean) => setSelected(selectionAfterClick(selected, row.id, modified));
@@ -688,7 +691,31 @@ function CommandTable({
     }
     setDragging(null);
     setDropTarget(null);
+    setInsertAt(null);
   };
+  /** Drops the dragged commands next to `target`, taking them into the target's folder when it is another one. */
+  const dropBeside = (target: CommandRow, place: 'before' | 'after') => {
+    if (dragging && !dragging.includes(target.id)) {
+      const moving = draggedRows(dragging);
+      const folder = cleanFolderName(target.folder) || undefined;
+      const outside = moving.filter((r) => (cleanFolderName(r.folder) || undefined)?.toLocaleLowerCase() !== folder?.toLocaleLowerCase());
+      if (outside.length) {
+        if (folder) useCommandFolderStore.getState().remember([folder]);
+        setCommandsFolder(outside, folder);
+      }
+      useCommandFolderStore.getState().setOrder(moveCommands(allRows.map((r) => r.id), dragging, target.id, place));
+    }
+    setDragging(null);
+    setDropTarget(null);
+    setInsertAt(null);
+  };
+  /** Commands shown next to each other (same folder, or loose), for Move up / Move down. */
+  const siblingsOf = (row: CommandRow): string[] => {
+    const section = sections.find((s) => s.rows.some((r) => r.id === row.id));
+    return (section ? section.rows : loose).map((r) => r.id);
+  };
+  const nudge = (row: CommandRow, direction: -1 | 1) =>
+    useCommandFolderStore.getState().setOrder(nudgeCommand(allRows.map((r) => r.id), siblingsOf(row), row.id, direction));
   const draggingFromFolder = !!dragging && draggedRows(dragging).some((r) => r.folder);
 
   const card = (row: CommandRow) => {
@@ -708,7 +735,29 @@ function CommandTable({
         onDragEnd={() => {
           setDragging(null);
           setDropTarget(null);
+          setInsertAt(null);
         }}
+        dropEdge={insertAt?.id === row.id ? insertAt.place : null}
+        onDragOverCard={
+          dragging
+            ? (event) => {
+                if (dragging.includes(row.id)) return;
+                event.preventDefault();
+                event.stopPropagation();
+                event.dataTransfer.dropEffect = 'move';
+                const box = event.currentTarget.getBoundingClientRect();
+                const place = event.clientY < box.top + box.height / 2 ? 'before' : 'after';
+                setDropTarget(null);
+                setInsertAt((current) => (current?.id === row.id && current.place === place ? current : { id: row.id, place }));
+              }
+            : undefined
+        }
+        onDropOnCard={(event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          dropBeside(row, insertAt?.id === row.id ? insertAt.place : 'after');
+        }}
+        onNudge={(direction) => nudge(row, direction)}
         onClick={(event) => {
           select(row, event.ctrlKey || event.metaKey || event.shiftKey);
         }}
@@ -780,6 +829,8 @@ function CommandTable({
       <CommandContextMenu
         rows={allRows}
         folders={folders}
+        siblingsOf={siblingsOf}
+        onNudge={nudge}
         onConfigureActions={onConfigureActions}
         onConfigureReply={onConfigureReply}
         onConfigureAiReply={onConfigureAiReply}
@@ -820,6 +871,10 @@ function CommandCard({
   onContextMenu,
   onDragStart,
   onDragEnd,
+  dropEdge = null,
+  onDragOverCard,
+  onDropOnCard,
+  onNudge,
 }: {
   row: CommandRow;
   active: boolean;
@@ -828,6 +883,12 @@ function CommandCard({
   onContextMenu: (event: React.MouseEvent) => void;
   onDragStart?: (event: React.DragEvent) => void;
   onDragEnd?: () => void;
+  /** A dragged command would land on this edge of the card. */
+  dropEdge?: 'before' | 'after' | null;
+  onDragOverCard?: (event: React.DragEvent<HTMLLIElement>) => void;
+  onDropOnCard?: (event: React.DragEvent<HTMLLIElement>) => void;
+  /** Alt+Up / Alt+Down. */
+  onNudge?: (direction: -1 | 1) => void;
 }) {
   const language = useSettingsStore((s) => s.language);
   const lang = language === 'ar' ? 'ar' : 'en';
@@ -855,16 +916,33 @@ function CommandCard({
       draggable={!!onDragStart}
       onDragStart={onDragStart}
       onDragEnd={onDragEnd}
+      onDragOver={onDragOverCard}
+      onDrop={onDropOnCard}
       onClick={onClick}
       onDoubleClick={onEdit}
       onContextMenu={onContextMenu}
       onKeyDown={(event) => {
         if (event.key === 'Enter') onEdit();
+        else if (event.altKey && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
+          event.preventDefault();
+          onNudge?.(event.key === 'ArrowUp' ? -1 : 1);
+          // The card re-renders in its new place; keep the keyboard on it
+          const self = event.currentTarget;
+          requestAnimationFrame(() => self.focus());
+        }
       }}
-      className={`command-card group @container flex cursor-pointer flex-col rounded-[6px] border px-4 py-2.5 transition-colors ${
+      className={`command-card group @container relative flex cursor-pointer flex-col rounded-[6px] border px-4 py-2.5 transition-colors ${
         active ? 'border-accent/45 bg-accent/10' : 'border-white/[0.07] bg-[#2a3036] hover:bg-[#2f363d]'
       } ${row.enabled ? '' : 'opacity-60'}`}
     >
+      {dropEdge && (
+        <span
+          aria-hidden
+          className={`pointer-events-none absolute inset-x-1 h-[3px] rounded-full bg-accent shadow-[0_0_0_1px_rgb(0_0_0/0.35)] ${
+            dropEdge === 'before' ? '-top-[4px]' : '-bottom-[4px]'
+          }`}
+        />
+      )}
       <div className="flex min-h-[40px] items-center gap-4">
         <div className="flex min-w-[120px] flex-1 flex-col">
           {/* The card runs left to right; names and triggers line up on its start edge whatever their language,
@@ -1027,6 +1105,8 @@ function EmptyCommands({ onNewCommand }: { onNewCommand?: () => void }) {
 function CommandContextMenu({
   rows,
   folders,
+  siblingsOf,
+  onNudge,
   onConfigureActions,
   onConfigureReply,
   onConfigureAiReply,
@@ -1034,6 +1114,8 @@ function CommandContextMenu({
 }: {
   rows: CommandRow[];
   folders: string[];
+  siblingsOf: (row: CommandRow) => string[];
+  onNudge: (row: CommandRow, direction: -1 | 1) => void;
   onConfigureActions?: (counterId: string) => void;
   onConfigureReply?: (ruleId: string) => void;
   onConfigureAiReply?: (ruleId: string) => void;
@@ -1167,6 +1249,24 @@ function CommandContextMenu({
     )}
     <button role="menuitem" className={item} onClick={() => { void navigator.clipboard?.writeText(`${row.sourceKind === 'counter' ? '!' : ''}${row.command}`); setMenu(null); }}>{t(lang, 'workspace.copyCommand')}<kbd className="font-mono text-[9.5px]">Ctrl+C</kbd></button>
     <button role="menuitem" className={item} onClick={duplicate}>{t(lang, 'workspace.duplicate')}<kbd className="font-mono text-[9.5px]">Ctrl+D</kbd></button>
+    {(() => {
+      const siblings = siblingsOf(row);
+      const at = siblings.indexOf(row.id);
+      if (siblings.length < 2 || at < 0) return null;
+      return (
+        <>
+          <div className="my-1 border-t border-hair" />
+          <button role="menuitem" className={`${item} disabled:pointer-events-none disabled:opacity-40`} disabled={at === 0} onClick={() => { onNudge(row, -1); setMenu(null); }}>
+            {t(lang, 'workspace.moveUp')}
+            <kbd className="font-mono text-[9.5px]">Alt+↑</kbd>
+          </button>
+          <button role="menuitem" className={`${item} disabled:pointer-events-none disabled:opacity-40`} disabled={at === siblings.length - 1} onClick={() => { onNudge(row, 1); setMenu(null); }}>
+            {t(lang, 'workspace.moveDown')}
+            <kbd className="font-mono text-[9.5px]">Alt+↓</kbd>
+          </button>
+        </>
+      );
+    })()}
     {row.sourceKind === 'reply' && <><div className="my-1 border-t border-hair" /><button role="menuitem" className={item} onClick={() => { useAutoReplyStore.getState().update(row.sourceId, { enabled: row.enabled ? false : true }); setMenu(null); }}>{row.enabled ? t(lang, 'workspace.disable') : t(lang, 'workspace.enable')}</button></>}
     {row.sourceKind === 'sequence' && (
       <>

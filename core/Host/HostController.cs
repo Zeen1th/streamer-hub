@@ -338,7 +338,7 @@ public sealed class HostController : IDisposable
     private readonly object _seenRaidsLock = new();
     private readonly TwitchUserProfileCache _twitchUserProfiles = new();
     /// <summary>Shared chat: other channel's room id to its display name (empty when it could not be resolved).</summary>
-    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> _sharedSourceNames = new(StringComparer.Ordinal);
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, (string Name, string? Avatar)> _sharedSources = new(StringComparer.Ordinal);
     private readonly List<string> _recentGamingQuestions = new();
     private readonly object _recentGamingQuestionsLock = new();
 
@@ -2366,7 +2366,7 @@ public sealed class HostController : IDisposable
     }
 
     /// <summary>
-    /// Display name of the other channel in a Twitch Shared Chat line, resolved once per room id and cached.
+    /// Display name and profile picture of the other channel in a Twitch Shared Chat line, resolved once per room id and cached.
     /// Null when unknown; a failed lookup is cached as empty so chat is never held up by repeated requests.
     /// </summary>
     private async Task<string?> ResolveSharedSourceAsync(string roomId)
@@ -2378,12 +2378,12 @@ public sealed class HostController : IDisposable
             cts.CancelAfter(TimeSpan.FromSeconds(5));
             var profile = await _twitch.CheckUserProfileAsync(roomId, cts.Token).ConfigureAwait(false);
             var name = profile.Ok ? (profile.DisplayName ?? profile.Login) : null;
-            _sharedSourceNames[roomId] = name ?? string.Empty;
+            _sharedSources[roomId] = (name ?? string.Empty, profile.Ok ? profile.AvatarUrl : null);
             return name;
         }
         catch
         {
-            _sharedSourceNames[roomId] = string.Empty;
+            _sharedSources[roomId] = (string.Empty, null);
             return null;
         }
     }
@@ -2425,9 +2425,9 @@ public sealed class HostController : IDisposable
             // Shared chat: attach the other channel's name once it has been resolved (cached per room)
             if (message.IsSharedChat && !string.IsNullOrWhiteSpace(message.SourceRoomId))
             {
-                if (_sharedSourceNames.TryGetValue(message.SourceRoomId, out var sharedName) && !string.IsNullOrEmpty(sharedName))
+                if (_sharedSources.TryGetValue(message.SourceRoomId, out var shared) && !string.IsNullOrEmpty(shared.Name))
                 {
-                    publishedMessage = message with { SourceChannel = sharedName };
+                    publishedMessage = message with { SourceChannel = shared.Name, SourceAvatarUrl = shared.Avatar };
                 }
                 else
                 {
@@ -2628,10 +2628,29 @@ public sealed class HostController : IDisposable
             _ = SetChatOverlayConnectedAsync(state == TwitchState.Connected);
             EmitStatus();
         };
-        _twitch.TokenRefreshRequested = async () =>
+        _twitch.TokenRefreshRequested = () => RefreshStreamerTokenAsync(null);
+        _eventSub.CurrentToken = () => _tokens.Load()?.AccessToken;
+        _eventSub.TokenRefreshRequested = refused => RefreshStreamerTokenAsync(refused);
+    }
+
+    private readonly SemaphoreSlim _streamerRefreshLock = new(1, 1);
+
+    /// <summary>
+    /// Refreshes the streamer's token, one caller at a time: Twitch refresh tokens work once, so chat and events
+    /// refreshing together would sign the app out. When <paramref name="refusedToken"/> is no longer the saved one,
+    /// another caller already refreshed and the saved token is returned as is.
+    /// </summary>
+    private async Task<string?> RefreshStreamerTokenAsync(string? refusedToken)
+    {
+        await _streamerRefreshLock.WaitAsync().ConfigureAwait(false);
+        try
         {
             var tokens = _tokens.Load();
             if (tokens is null || string.IsNullOrWhiteSpace(tokens.RefreshToken)) return null;
+            if (refusedToken is not null && !string.IsNullOrWhiteSpace(tokens.AccessToken) && tokens.AccessToken != refusedToken)
+            {
+                return tokens.AccessToken;
+            }
             var refreshed = await TwitchAuth.RefreshAsync(TwitchConstants.ClientId, string.Empty, tokens.RefreshToken).ConfigureAwait(false);
             if (refreshed is null)
             {
@@ -2640,9 +2659,14 @@ public sealed class HostController : IDisposable
             }
             var updatedTokens = refreshed with { Login = tokens.Login };
             _tokens.Save(updatedTokens);
+            _twitch.UpdateAccessToken(updatedTokens.AccessToken);
             Log("system", "Automatic Twitch token refresh on HTTP 401 succeeded.");
             return updatedTokens.AccessToken;
-        };
+        }
+        finally
+        {
+            _streamerRefreshLock.Release();
+        }
     }
 
     private void HandleRaid(TwitchRaidEvent raid)

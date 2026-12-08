@@ -1,7 +1,7 @@
 import { CHAT_OVERLAY_AVATAR_FALLBACK, type NormalizedChatOverlayMessage } from '../../../lib/chatOverlay';
 
-function makeSampleAvatar(bg1: string, bg2: string, letter: string): string {
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="100" height="100"><defs><linearGradient id="g_${letter}" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="${bg1}"/><stop offset="100%" stop-color="${bg2}"/></linearGradient></defs><rect width="100" height="100" rx="50" fill="url(#g_${letter})"/><text x="50" y="54" text-anchor="middle" dominant-baseline="middle" font-family="system-ui, sans-serif" font-weight="700" font-size="44" fill="#ffffff">${letter}</text></svg>`;
+function makeSampleAvatar(bg1: string, bg2: string, letter: string, square = false): string {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="100" height="100"><defs><linearGradient id="g_${letter}" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="${bg1}"/><stop offset="100%" stop-color="${bg2}"/></linearGradient></defs><rect width="100" height="100" rx="${square ? 0 : 50}" fill="url(#g_${letter})"/><text x="50" y="54" text-anchor="middle" dominant-baseline="middle" font-family="system-ui, sans-serif" font-weight="700" font-size="44" fill="#ffffff">${letter}</text></svg>`;
   return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
 }
 
@@ -120,6 +120,22 @@ export function editSampleMessages(lang: 'en' | 'ar'): NormalizedChatOverlayMess
       message: 'W',
       emotes: [],
       color: '',
+    }),
+    build({
+      id: 'sample-shared',
+      username: 'guest_viewer',
+      userId: 'sample-8',
+      avatarUrl: makeSampleAvatar('#14b8a6', '#0f766e', 'G'),
+      isBroadcaster: false,
+      isMod: false,
+      isVip: false,
+      isSubscriber: true,
+      message: ar ? 'مرحبا من الشات المشترك' : 'Hello from the other chat!',
+      emotes: [],
+      color: '#2dd4bf',
+      isSharedChat: true,
+      sourceChannel: 'PartnerStreamer',
+      sourceAvatarUrl: makeSampleAvatar('#6366f1', '#312e81', 'P', true),
     }),
   ];
 }

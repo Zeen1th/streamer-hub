@@ -454,6 +454,8 @@ public sealed record ChatMessage
     public string? SourceRoomId { get; init; }
     /// <summary>Display name of the other channel, resolved by the host for shared chat markers.</summary>
     public string? SourceChannel { get; init; }
+    /// <summary>Profile picture of the other channel in a shared chat session (Twitch shows it before the badges).</summary>
+    public string? SourceAvatarUrl { get; init; }
     /// <summary>True when the line came from the other channel's chat in a shared chat session.</summary>
     public bool IsSharedChat { get; init; }
     /// <summary>Twitch's own send time (the tmi-sent-ts tag) in epoch milliseconds, or null when the line had no tag.</summary>
