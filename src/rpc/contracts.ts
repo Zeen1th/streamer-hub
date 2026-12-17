@@ -193,6 +193,7 @@ export type SequenceStepType =
   | 'obs_image'
   | 'obs_clip'
   | 'video_request'
+  | 'clip_request'
   | 'clip_create'
   | 'duel'
   | 'duel_streamer'
@@ -522,6 +523,9 @@ export interface SequenceStep {
   /** Mod commands acting on the oldest waiting request ("!approve 2" = the second). Missing = "!approve" / "!deny". */
   videoApproveCommand?: string;
   videoDenyCommand?: string;
+
+  /** Twitch clip request: viewers send a clip link that plays on its own browser source (see lib/clipRequestQueue). */
+  clipRequest?: ClipRequestConfig;
 
   // Mini-Game: Timeout Duel
   duelMode?: 'random' | 'ai_trivia';
@@ -1131,6 +1135,11 @@ export const Channels = {
   ChatOverlayShowVideo: 'chat-overlay/show-video',
   ChatOverlayStopVideo: 'chat-overlay/stop-video',
   VideoGetInfo: 'video/get-info',
+  /** Looks up a Twitch clip by its slug (Helix GET /clips?id=). */
+  ClipRequestLookup: 'clip-request/lookup',
+  /** Plays a requested clip on the clip request browser source. */
+  ClipRequestShow: 'clip-request/show',
+  ClipRequestStop: 'clip-request/stop',
   AiGenerateTrivia: 'ai/generate-trivia',
   ObsWebsocketGetStatus: 'obs/websocket-get-status',
   ObsWebsocketConnect: 'obs/websocket-connect',
@@ -1173,6 +1182,8 @@ export const Events = {
   AlertsFileDropped: 'alerts/file-dropped',
   /** The image browser source finished (or gave up on) a requested video. */
   OverlayVideoEnded: 'overlay/video-ended',
+  /** The clip request browser source finished (or gave up on) a requested clip. */
+  OverlayClipRequestEnded: 'overlay/clip-request-ended',
 } as const;
 
 export type EventName = (typeof Events)[keyof typeof Events];
@@ -1400,6 +1411,9 @@ export interface HostApi {
   [Channels.ChatOverlayShowVideo]: { request: ShowOverlayVideoPayload; response: { ok: boolean; error?: string | null } };
   [Channels.ChatOverlayStopVideo]: { request: { requestId?: string } | undefined; response: { ok: boolean } };
   [Channels.VideoGetInfo]: { request: { videoId: string }; response: { ok: boolean; title?: string | null; author?: string | null; error?: string | null } };
+  [Channels.ClipRequestLookup]: { request: { slug: string }; response: ClipRequestLookupResponse };
+  [Channels.ClipRequestShow]: { request: ShowClipRequestPayload; response: { ok: boolean; error?: string | null } };
+  [Channels.ClipRequestStop]: { request: { requestId?: string } | undefined; response: { ok: boolean } };
   [Channels.AiGenerateTrivia]: { request: GenerateGamingQuestionPayload | undefined; response: GenerateGamingQuestionResponse };
   [Channels.ObsWebsocketGetStatus]: { request: undefined; response: ObsWebsocketStatus };
   [Channels.ObsWebsocketConnect]: { request: { host?: string; port?: number; password?: string; autoConnect?: boolean }; response: { ok: boolean; error?: string } };
@@ -1443,6 +1457,86 @@ export interface ShowOverlayVideoPayload {
 }
 
 export type VideoEndReason = 'ended' | 'cutoff' | 'error' | 'stopped';
+
+/** What a clip request command lets the streamer set. Missing fields use the defaults in lib/clipRequestQueue. */
+export interface ClipRequestConfig {
+  /** Where the link comes from. Tokens allowed. Missing = "{input}". */
+  input?: string;
+  /** Most clips waiting at once (1 to 100). */
+  maxQueue?: number;
+  /** Most clips one viewer can have waiting or on screen (0 = no limit). */
+  maxPerUser?: number;
+  /** Longest clip taken, in seconds (5 to 60; 60 = any clip). */
+  maxSeconds?: number;
+  /** any = clips from any channel; own = only clips from the streamer's channel. */
+  channels?: 'any' | 'own';
+  /** Channel logins whose clips are refused. */
+  blockedChannels?: string[];
+  /** Seconds a viewer waits between requests, and between any two requests. Mods and the streamer skip both. */
+  userCooldownSeconds?: number;
+  globalCooldownSeconds?: number;
+  volume?: number;
+  position?: OverlayPosition;
+  animation?: OverlayAnimation;
+  /** Percent of the screen width (10 to 100). */
+  size?: number;
+  showCaption?: boolean;
+  /** Tokens: {title} {username} {channel} {creator}. */
+  caption?: string;
+  captionPlacement?: string;
+  captionBackground?: string;
+  captionColor?: string;
+  captionOpacity?: number;
+  /** Chat command that skips the clip on screen. Missing = "!skipclip". */
+  skipCommand?: string;
+  skipWho?: 'off' | 'everyone' | 'mods' | 'requester_mods';
+  /** Chat messages by kind (see ClipRequestMessageKind). Empty = post nothing; missing = default in the app language. */
+  messages?: Partial<Record<string, string>>;
+}
+
+export interface ClipRequestLookupResponse {
+  ok: boolean;
+  /** NOT_FOUND (no such clip, or deleted), BAD_CLIP, TWITCH IS NOT CONNECTED, or Twitch's error text. */
+  error?: string | null;
+  clip?: {
+    id: string;
+    title: string;
+    broadcasterId?: string | null;
+    broadcasterName: string;
+    broadcasterLogin?: string | null;
+    isOwnChannel: boolean;
+    creatorName?: string | null;
+    durationSeconds: number;
+    thumbnailUrl?: string | null;
+    viewCount?: number;
+  } | null;
+}
+
+/** A requested clip for the clip request browser source. The host finds the playable file. */
+export interface ShowClipRequestPayload {
+  requestId: string;
+  clipId: string;
+  title: string;
+  channel: string;
+  /** Seconds the overlay plays it before it reports the end itself. */
+  durationSeconds: number;
+  volume: number;
+  position: OverlayPosition;
+  animation: OverlayAnimation;
+  size: number;
+  /** Already filled. Empty = no caption. */
+  caption: string;
+  captionPlacement?: string;
+  captionBackground?: string;
+  captionColor?: string;
+  captionOpacity?: number;
+  thumbnailUrl?: string | null;
+}
+
+/** What the clip request page receives: the payload plus the file the host found (null = Twitch's embed). */
+export interface ClipRequestOverlayPayload extends ShowClipRequestPayload {
+  videoUrl?: string | null;
+}
 
 export interface OverlayVideoEndedEvent {
   requestId: string;
@@ -1622,6 +1716,7 @@ export interface EventMap {
   [Events.AlertsDownloadProgress]: { percent: number };
   [Events.AlertsFileDropped]: { filePath: string };
   [Events.OverlayVideoEnded]: OverlayVideoEndedEvent;
+  [Events.OverlayClipRequestEnded]: OverlayVideoEndedEvent;
 }
 
 

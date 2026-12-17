@@ -69,6 +69,15 @@ import {
   videoRequestSteps,
 } from '../lib/videoQueue';
 import { useVideoRequestStore } from './videoRequestStore';
+import { useClipRequestStore } from './clipRequestStore';
+import {
+  DEFAULT_CLIP_REQUEST_CAPTION,
+  DEFAULT_CLIP_REQUEST_COMMAND,
+  DEFAULT_CLIP_REQUEST_MESSAGES,
+  clipRequestSettings,
+  clipRequestSteps,
+  matchClipRequestSkip,
+} from '../lib/clipRequestQueue';
 
 /** The shoutout clip on screen right now, so chat can skip it. */
 let playingClip: { requesterLogin?: string; until: number; endWait?: () => void } | null = null;
@@ -97,6 +106,8 @@ interface SequenceState {
   setObsConnected(connected: boolean): void;
   add(name?: string, options?: Partial<CommandSequence>): string;
   addSmartModTimeoutPreset(): string;
+  /** A new "Clip request" command: chat trigger !clipreq and one Clip request step. */
+  addClipRequestCommand(name: string): string;
   addRaidShoutoutPreset(): string;
   addTimeoutDuelPreset(): string;
   update(id: string, patch: Partial<CommandSequence>): void;
@@ -334,6 +345,39 @@ export const defaultStepForType = (type: SequenceStepType, options?: Partial<Seq
         clipWaitForEnd: options?.clipWaitForEnd ?? false,
         ...options,
       };
+    case 'clip_request': {
+      // Chat messages and the caption start in the app language; the streamer can change them
+      const lang = useSettingsStore.getState().language === 'ar' ? 'ar' : 'en';
+      const s = clipRequestSettings(undefined, lang);
+      return {
+        id,
+        type: 'clip_request',
+        clipRequest: {
+          input: s.input,
+          maxQueue: s.maxQueue,
+          maxPerUser: s.maxPerUser,
+          maxSeconds: s.maxSeconds,
+          channels: s.channels,
+          blockedChannels: [],
+          userCooldownSeconds: s.userCooldownSeconds,
+          globalCooldownSeconds: s.globalCooldownSeconds,
+          volume: s.volume,
+          position: s.position,
+          animation: s.animation,
+          size: s.size,
+          showCaption: true,
+          caption: DEFAULT_CLIP_REQUEST_CAPTION[lang],
+          captionPlacement: s.captionPlacement,
+          captionBackground: s.captionBackground,
+          captionColor: s.captionColor,
+          captionOpacity: s.captionOpacity,
+          skipCommand: s.skipCommand,
+          skipWho: s.skipWho,
+          messages: { ...DEFAULT_CLIP_REQUEST_MESSAGES[lang] },
+        },
+        ...options,
+      };
+    }
     case 'video_request': {
       // Chat messages start in the app language; the streamer can change them
       const messages = DEFAULT_VIDEO_MESSAGES[useSettingsStore.getState().language === 'ar' ? 'ar' : 'en'];
@@ -617,6 +661,17 @@ export const useSequenceStore = create<SequenceState>((set, get) => ({
     set((state) => ({ sequences: [...state.sequences, newSequence] }));
     persist(newSequence);
     return id;
+  },
+
+  addClipRequestCommand: (name) => {
+    // Cooldowns live on the step (per viewer and for everyone), so the command itself has none
+    return get().add(name, {
+      triggerType: 'chat',
+      chatTrigger: DEFAULT_CLIP_REQUEST_COMMAND,
+      cooldownSeconds: 0,
+      triggers: [defaultTriggerForType('twitch_chat', { chatCommand: DEFAULT_CLIP_REQUEST_COMMAND, matchMode: 'startsWith', chatPermission: 'everyone' })],
+      steps: [defaultStepForType('clip_request')],
+    });
   },
 
   addSmartModTimeoutPreset: () => {
@@ -903,7 +958,7 @@ export const useSequenceStore = create<SequenceState>((set, get) => ({
 
     // Prevent re-entrant double execution if this sequence is already running. A video request sequence is the
     // exception: several viewers often ask at once, and the request queue (not the sequence) keeps them in order.
-    if (runningSequenceIds.has(id) && videoRequestSteps([seq]).length === 0) {
+    if (runningSequenceIds.has(id) && videoRequestSteps([seq]).length === 0 && clipRequestSteps([seq]).length === 0) {
       useLogStore.getState().add({ kind: 'trigger', message: `Sequence [${seq.name}] is already running, skipping duplicate trigger.` });
       return false;
     }
@@ -929,6 +984,8 @@ export const useSequenceStore = create<SequenceState>((set, get) => ({
       userInput: customContext?.userInput ?? '',
       raider: customContext?.raider,
       viewers: customContext?.viewers,
+      isMod: customContext?.isMod,
+      isBroadcaster: customContext?.isBroadcaster,
     };
 
     try {
@@ -1151,6 +1208,7 @@ export const useSequenceStore = create<SequenceState>((set, get) => ({
           }
         },
         requestVideo: (step, ctx, link) => useVideoRequestStore.getState().addFromStep(step, ctx, link),
+        requestClip: (step, ctx, said) => useClipRequestStore.getState().request(step, ctx, said),
         language: useSettingsStore.getState().language === 'ar' ? 'ar' : 'en',
         readTextLines: async (path) => {
           try {
@@ -1453,6 +1511,23 @@ export const useSequenceStore = create<SequenceState>((set, get) => ({
       return true;
     }
 
+    // Clip requests: the skip command stops the requested clip on screen. Never starts a sequence.
+    const clipSkip = matchClipRequestSkip(sequences, message.message);
+    if (clipSkip) {
+      const login = message.userLogin || message.username;
+      const isMod = message.isMod || !!message.isLeadMod;
+      const clips = useClipRequestStore.getState();
+      const playing = clips.playing;
+      if (!playing) {
+        useLogStore.getState().addLocal({ kind: 'system', message: `${clipSkip.skipCommand} from ${login}: no requested clip is playing` });
+      } else if (!canSkipClip(playing.skipWho, { login, isMod, isBroadcaster: message.isBroadcaster }, playing.requesterLogin)) {
+        useLogStore.getState().addLocal({ kind: 'system', message: `${clipSkip.skipCommand} from ${login} ignored: not allowed to skip this clip` });
+      } else {
+        await clips.skip(login);
+      }
+      return true;
+    }
+
     // Video requests: skip / approve / deny. Never start a sequence.
     const videoCommand = matchVideoCommand(sequences, message.message);
     if (videoCommand) {
@@ -1509,6 +1584,8 @@ export const useSequenceStore = create<SequenceState>((set, get) => ({
           userId: message.userId,
           source: 'chat',
           userInput,
+          isMod: message.isMod || !!message.isLeadMod,
+          isBroadcaster: message.isBroadcaster,
         });
       }
     }

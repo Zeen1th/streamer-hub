@@ -13,7 +13,8 @@ export type WidgetId =
   | 'overlay'
   | 'quickrun'
   | 'checklist'
-  | 'videos';
+  | 'videos'
+  | 'clipreqs';
 
 /** Width in a 12-column grid. */
 export type WidgetSize = 4 | 6 | 8 | 12;
@@ -47,6 +48,7 @@ export const WIDGETS: readonly WidgetMeta[] = [
   { id: 'quickrun', defaultSize: 6, sizes: [4, 6, 8, 12] },
   { id: 'checklist', defaultSize: 6, sizes: [4, 6, 8] },
   { id: 'videos', defaultSize: 6, sizes: [4, 6, 8, 12] },
+  { id: 'clipreqs', defaultSize: 6, sizes: [4, 6, 8, 12] },
 ];
 
 const META = new Map<WidgetId, WidgetMeta>(WIDGETS.map((w) => [w.id, w]));

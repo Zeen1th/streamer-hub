@@ -172,6 +172,9 @@ public static class Channels
     public const string ChatOverlayShowVideo = "chat-overlay/show-video";
     public const string ChatOverlayStopVideo = "chat-overlay/stop-video";
     public const string VideoGetInfo = "video/get-info";
+    public const string ClipRequestLookup = "clip-request/lookup";
+    public const string ClipRequestShow = "clip-request/show";
+    public const string ClipRequestStop = "clip-request/stop";
     public const string AiGenerateTrivia = "ai/generate-trivia";
     public const string ObsWebsocketGetStatus = "obs/websocket-get-status";
     public const string ObsWebsocketConnect = "obs/websocket-connect";
@@ -216,6 +219,8 @@ public static class Events
     public const string AlertsFileDropped = "alerts/file-dropped";
     /// <summary>The image browser source finished (or gave up on) a viewer's requested video.</summary>
     public const string OverlayVideoEnded = "overlay/video-ended";
+    /// <summary>The clip request browser source finished (or gave up on) a viewer's requested clip.</summary>
+    public const string OverlayClipRequestEnded = "overlay/clip-request-ended";
 }
 
 

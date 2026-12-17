@@ -39,6 +39,7 @@ import {
   Mic,
   MicOff,
   MonitorPlay,
+  ListVideo,
   Play,
   Plus,
   Radio,
@@ -96,6 +97,8 @@ import {
 } from './ClipStepEditor';
 import type { ClipSettings } from './ClipStepEditor';
 import { VideoRequestEditor, videoRequestEditorToStep, videoRequestEditorValue, type VideoRequestEditorValue } from './VideoRequestEditor';
+import { ClipRequestEditor, clipRequestEditorToStep, clipRequestEditorValue, type ClipRequestEditorValue } from './ClipRequestEditor';
+import { clipRequestSettings } from '../../lib/clipRequestQueue';
 import { isVideoFile } from '../../lib/mediaKind';
 
 export const EDGE_NEURAL_VOICES = [
@@ -713,6 +716,7 @@ const SUB_ACTION_STYLE: Record<string, { icon: React.ComponentType<{ size?: numb
   obs_image: { icon: ImageIcon, color: 'text-pink-400' },
   obs_clip: { icon: Clapperboard, color: 'text-fuchsia-400' },
   video_request: { icon: MonitorPlay, color: 'text-red-400' },
+  clip_request: { icon: ListVideo, color: 'text-fuchsia-300' },
   obs_text: { icon: FileText, color: 'text-amber-400' },
   duel: { icon: Swords, color: 'text-amber-400' },
   duel_streamer: { icon: Crown, color: 'text-yellow-400' },
@@ -748,6 +752,7 @@ const BRANCH_STEP_TYPES: Array<{
   { key: 'obs_image', type: 'obs_image', en: 'Show picture / GIF / video', ar: 'عرض صورة أو GIF أو فيديو' },
   { key: 'obs_clip', type: 'obs_clip', en: 'Show raider clip', ar: 'عرض مقطع الرايدر' },
   { key: 'video_request', type: 'video_request', en: 'Video request', ar: 'طلب فيديو' },
+  { key: 'clip_request', type: 'clip_request', en: 'Clip request', ar: 'طلب كليب' },
   { key: 'obs_text', type: 'obs_text', en: 'Write OBS text file', ar: 'كتابة ملف نص OBS' },
   { key: 'counter', type: 'counter', en: 'Change a counter', ar: 'تعديل عدّاد' },
   { key: 'wait', type: 'wait', en: 'Wait', ar: 'انتظار' },
@@ -775,6 +780,7 @@ function branchStepDetail(step: SequenceStep, sequenceNames?: Record<string, str
     case 'obs_image': return (step.imagePath ?? '').split(/[/\\]/).pop() ?? '';
     case 'obs_clip': return step.clipChannel ?? '{target}';
     case 'video_request': return step.videoInput ?? '{input}';
+    case 'clip_request': return step.clipRequest?.input ?? '{input}';
     case 'obs_text': return (step.filePath ?? '').split(/[/\\]/).pop() ?? '';
     case 'mic_mute': return `${step.micMuteDurationSeconds ?? 5}s`;
     case 'wait': return `${step.waitDuration ?? 2}${step.waitUnit === 'minutes' ? 'm' : 's'}`;
@@ -1044,6 +1050,7 @@ function EditSubActionModal({ step, index, previousSteps, allSequences, currentS
   const imageIsVideo = isVideoFile(imagePath);
   // Video request state
   const [videoRequest, setVideoRequest] = useState<VideoRequestEditorValue>(() => videoRequestEditorValue(step, lang));
+  const [clipRequest, setClipRequest] = useState<ClipRequestEditorValue>(() => clipRequestEditorValue(step, lang));
   // Create Clip state
   const [clipCreate, setClipCreate] = useState(() => clipCreateSettingsFromStep(step));
   // OBS Clip state
@@ -1311,6 +1318,9 @@ function EditSubActionModal({ step, index, previousSteps, allSequences, currentS
       case 'video_request':
         saveWithShield(videoRequestEditorToStep(videoRequest));
         break;
+      case 'clip_request':
+        saveWithShield(clipRequestEditorToStep(clipRequest));
+        break;
       case 'clip_create':
         saveWithShield(clipCreateSettingsToStep(clipCreate));
         break;
@@ -1417,6 +1427,8 @@ function EditSubActionModal({ step, index, previousSteps, allSequences, currentS
                   ? (lang === 'ar' ? 'OBS > عرض صورة أو GIF أو فيديو' : 'OBS > Display Picture, GIF or Video')
                   : step.type === 'video_request'
                   ? (lang === 'ar' ? 'OBS > طلبات الفيديو من المشاهدين' : 'OBS > Viewer Video Requests')
+                  : step.type === 'clip_request'
+                  ? t(lang, 'clipreq.header')
                   : step.type === 'clip_create'
                   ? (lang === 'ar' ? 'تويتش > إنشاء مقطع للمشاهد' : 'Twitch > Create a Clip for the Viewer')
                   : step.type === 'obs_clip'
@@ -2478,6 +2490,11 @@ function EditSubActionModal({ step, index, previousSteps, allSequences, currentS
           {/* OBS CLIP */}
           {step.type === 'obs_clip' && (
             <ClipStepEditor lang={lang} value={clip} onChange={(patch) => setClip((c) => ({ ...c, ...patch }))} />
+          )}
+
+          {/* CLIP REQUEST */}
+          {step.type === 'clip_request' && (
+            <ClipRequestEditor lang={lang} value={clipRequest} onChange={(patch) => setClipRequest((v) => ({ ...v, ...patch }))} />
           )}
 
           {/* VIDEO REQUEST */}
@@ -3866,6 +3883,14 @@ export function SequenceStudioView({ sequence, onBack, lang }: SequenceStudioVie
           : lang === 'ar' ? `حتى ${st.videoMaxSeconds ?? 60} ثانية` : `${st.videoMaxSeconds ?? 60}s max`;
         return `${lang === 'ar' ? 'طلب فيديو يوتيوب من' : 'YouTube video request from'} ${st.videoInput ?? '{input}'} (${approval}${lang === 'ar' ? '، ' : ', '}${length})`;
       }
+      case 'clip_request': {
+        const cr = clipRequestSettings(st.clipRequest, lang);
+        return t(lang, 'clipreq.summary', {
+          input: cr.input,
+          queue: cr.maxQueue,
+          user: cr.maxPerUser === 0 ? t(lang, 'clipreq.noLimit') : cr.maxPerUser,
+        });
+      }
       case 'duel': {
         const modeLabel = st.duelMode === 'random'
           ? (lang === 'ar' ? 'قرعة' : 'Random')
@@ -4975,6 +5000,8 @@ export function SequenceStudioView({ sequence, onBack, lang }: SequenceStudioVie
                                 <Clapperboard size={13} className="text-fuchsia-400 shrink-0" />
                               ) : st.type === 'video_request' ? (
                                 <MonitorPlay size={13} className="text-red-400 shrink-0" />
+                              ) : st.type === 'clip_request' ? (
+                                <ListVideo size={13} className="text-fuchsia-300 shrink-0" />
                               ) : st.type === 'duel' ? (
                                 <Swords size={13} className="text-amber-400 shrink-0" />
                               ) : st.type === 'duel_streamer' ? (

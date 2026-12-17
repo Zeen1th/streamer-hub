@@ -19,6 +19,7 @@ import { useCounterStore } from './store/counterStore';
 import { useAutoReplyStore } from './store/autoReplyStore';
 import { useSequenceStore } from './store/sequenceStore';
 import { useVideoRequestStore } from './store/videoRequestStore';
+import { useClipRequestStore } from './store/clipRequestStore';
 import { useChatOverlayStore, useObsChatOverlayStore } from './store/chatOverlayStore';
 import { useObsChatStore } from './store/obsChatStore';
 import { useLogStore } from './store/logStore';
@@ -299,6 +300,9 @@ export default function App() {
     const offAlertsDownload = rpc.on(Events.AlertsDownloadProgress, (p) => {
       useAlertCompressorStore.getState().handleDownloadProgress(p.percent);
     });
+    const offClipRequestEnded = rpc.on(Events.OverlayClipRequestEnded, ({ requestId, reason }) => {
+      useClipRequestStore.getState().handleEnded(requestId, reason);
+    });
     const offVideoEnded = rpc.on(Events.OverlayVideoEnded, ({ requestId, reason }) => {
       useVideoRequestStore.getState().handleEnded(requestId, reason);
     });
@@ -377,7 +381,7 @@ export default function App() {
     return () => {
       disposed = true;
       offStatus(); offMaximized(); offChat(); offRedemption(); offRaid(); offFollow(); offWatchStreak(); offObsStatus(); offProfile(); offCleared(); offCoreLog(); offKeybind(); offProfiles(); offTitle(); offVotes();
-      offAlertsProgress(); offAlertsCompleted(); offAlertsDownload(); offVideoEnded();
+      offAlertsProgress(); offAlertsCompleted(); offAlertsDownload(); offVideoEnded(); offClipRequestEnded();
       window.clearInterval(poll);
     };
   }, []);

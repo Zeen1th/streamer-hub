@@ -706,3 +706,15 @@ Shipped in order: If/Else + nested display, duel protected viewers (per-viewer r
 - Ctrl+Z covers commands only (not Alert Studio, overlay design, or counters' live counts).
 - The slash command list is fixed (no /announce, /slow, /followers, /me). Timer triggers only run while the app is connected to Twitch.
 - The emote picker lists 7TV/BTTV/FFZ only (not Twitch's own emotes).
+
+## 6h. Twitch clip requests (built 2026-12-17 on branch `feat/clip-requests`, not merged, not released)
+
+Viewers send a Twitch clip link; it plays on stream in a queue. Separate from YouTube video requests on purpose: own command type, queue, browser source.
+- **Command**: "Clip Requests" in Create New Command makes a sequence with chat trigger `!clipreq` and one `clip_request` step (`sequenceStore.addClipRequestCommand`). Who can use it, extra commands and a channel points reward come from the normal trigger UI. Settings live in `step.clipRequest` (`ClipRequestConfig`); the host keeps it through `[JsonExtensionData]`.
+- **Logic** (pure, tested): `src/lib/twitchClipLink.ts` (clips.twitch.tv, twitch.tv/<ch>/clip/<slug>, m.twitch.tv, embed links) and `src/lib/clipRequestQueue.ts` (cooldown per viewer + global, mods/streamer skip cooldowns, max queue, per-viewer cap, max length, own channel only, blocked channels, duplicates, reorder, pause = clip on screen goes back to the front, restore after restart, reply placeholders `{username} {title} {position} {channel} {seconds} {max}`).
+- **Store**: `src/store/clipRequestStore.ts`; queue saved in localStorage `streamer-hub-clip-requests-v1`. It does not auto-play on start: press Play.
+- **Host**: `clip-request/lookup` (Helix `GET /clips?id=`, `core/Twitch/ClipLookup.cs`, `ITwitchClient.GetClipByIdAsync`, own-channel by broadcaster id, login via users lookup), `clip-request/show` (best file via `ClipVideoResolver`, then thumbnail mp4, then embed), `clip-request/stop`; event `overlay/clip-request-ended`.
+- **Overlay**: `/clip-request-overlay.html` (ws target `clip-request-overlay`), reuses `ClipOverlayScene` and the caption look. `?preview=1&video=<mp4>` shows one clip without the app.
+- **UI**: `ClipRequestEditor.tsx`, `ClipRequestQueuePanel.tsx` (also Home widget `clipreqs`), skip command default `!skipclip` with the `clipSkip` rules.
+- **Verified**: unit tests (23 new), C# Task4 overlay routing + parser tests, mock browser run in English and Arabic (picker, editor, queue add/refuse/reorder/pause, reload keeps queue).
+- **Not verified**: the overlay page playing a clip in a browser, a real Twitch lookup and real OBS playback. The sequence inspector still shows the sequence-level Cooldown slider; keep it at 0 (the step has its own cooldowns).

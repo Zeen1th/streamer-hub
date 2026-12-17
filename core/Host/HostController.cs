@@ -74,6 +74,14 @@ public sealed class ChatOverlayHostBridge
     public async Task PublishStopVideoAsync(string? requestId, CancellationToken cancellationToken = default) =>
         await _server.PublishStopVideoAsync(requestId, cancellationToken).ConfigureAwait(false);
 
+    public bool HasClipRequestOverlayClient => _server.HasClipRequestOverlayClient;
+
+    public async Task PublishShowClipRequestAsync(object payload, CancellationToken cancellationToken = default) =>
+        await _server.PublishShowClipRequestAsync(payload, cancellationToken).ConfigureAwait(false);
+
+    public async Task PublishStopClipRequestAsync(string? requestId, CancellationToken cancellationToken = default) =>
+        await _server.PublishStopClipRequestAsync(requestId, cancellationToken).ConfigureAwait(false);
+
     public async Task<bool> SaveOverlayAsync(ChatOverlayInstance overlay, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(overlay);
@@ -514,6 +522,11 @@ public sealed class HostController : IDisposable
         chatOverlayServer.VideoEnded += (requestId, reason) =>
         {
             PostEvent(Events.OverlayVideoEnded, new { requestId, reason });
+            return Task.CompletedTask;
+        };
+        chatOverlayServer.ClipRequestEnded += (requestId, reason) =>
+        {
+            PostEvent(Events.OverlayClipRequestEnded, new { requestId, reason });
             return Task.CompletedTask;
         };
     }
@@ -2190,6 +2203,73 @@ public sealed class HostController : IDisposable
         {
             var req = payload is { ValueKind: JsonValueKind.Object } body ? Json.Deserialize<StopOverlayVideoPayload>(body) : null;
             await _chatOverlay.PublishStopVideoAsync(req?.RequestId, ct).ConfigureAwait(false);
+            return new { ok = true };
+        });
+        _dispatcher.Register(Channels.ClipRequestLookup, async (payload, ct) =>
+        {
+            var req = Json.Deserialize<ClipRequestLookupPayload>(payload ?? default);
+            var slug = req?.Slug?.Trim();
+            if (!ClipLookup.IsValidSlug(slug)) return new { ok = false, error = (string?)"BAD_CLIP", clip = (object?)null };
+            if (_twitch.State != TwitchState.Connected) return new { ok = false, error = (string?)"TWITCH IS NOT CONNECTED", clip = (object?)null };
+
+            var found = await _twitch.GetClipByIdAsync(slug!, ct).ConfigureAwait(false);
+            if (!found.Ok || found.Clip is null) return new { ok = false, error = found.Error ?? "NOT_FOUND", clip = (object?)null };
+            var c = found.Clip;
+            return new
+            {
+                ok = true,
+                error = (string?)null,
+                clip = (object?)new
+                {
+                    id = c.Id,
+                    title = c.Title,
+                    broadcasterId = found.BroadcasterId,
+                    broadcasterName = c.BroadcasterName ?? found.BroadcasterLogin ?? string.Empty,
+                    broadcasterLogin = found.BroadcasterLogin,
+                    isOwnChannel = found.IsOwnChannel,
+                    creatorName = c.CreatorName,
+                    durationSeconds = c.DurationSeconds,
+                    thumbnailUrl = c.ThumbnailUrl,
+                    viewCount = c.ViewCount,
+                },
+            };
+        });
+        _dispatcher.Register(Channels.ClipRequestShow, async (payload, ct) =>
+        {
+            var req = Json.Deserialize<ShowClipRequestPayload>(payload ?? default);
+            var clipId = req?.ClipId?.Trim();
+            if (req is null || string.IsNullOrWhiteSpace(req.RequestId) || !ClipLookup.IsValidSlug(clipId))
+                return new { ok = false, error = (string?)"BAD_CLIP" };
+            // Without the browser source nobody would see it, and no "ended" message would ever come back.
+            if (!_chatOverlay.HasClipRequestOverlayClient) return new { ok = false, error = (string?)"NO_OVERLAY" };
+
+            var broadcastPayload = new
+            {
+                requestId = req.RequestId,
+                clipId,
+                // best quality first (1080p), then the 360p file from the thumbnail, then Twitch's embed (no url)
+                videoUrl = await ClipVideoResolver.ResolveBestAsync(clipId!, ct).ConfigureAwait(false)
+                    ?? ClipSelector.DirectVideoUrl(req.ThumbnailUrl),
+                title = req.Title ?? clipId,
+                channel = req.Channel ?? string.Empty,
+                durationSeconds = Math.Clamp(req.DurationSeconds, 1, 90),
+                volume = Math.Clamp(req.Volume, 0.0, 1.0),
+                position = string.IsNullOrWhiteSpace(req.Position) ? "center" : req.Position,
+                animation = string.IsNullOrWhiteSpace(req.Animation) ? "zoom" : req.Animation,
+                size = Math.Clamp(req.Size, 10, 100),
+                caption = req.Caption ?? string.Empty,
+                captionPlacement = req.CaptionPlacement ?? "below",
+                captionBackground = req.CaptionBackground ?? "dark",
+                captionColor = req.CaptionColor ?? "#7c3aed",
+                captionOpacity = Math.Clamp(req.CaptionOpacity ?? 80, 0, 100),
+            };
+            await _chatOverlay.PublishShowClipRequestAsync(broadcastPayload, ct).ConfigureAwait(false);
+            return new { ok = true, error = (string?)null };
+        });
+        _dispatcher.Register(Channels.ClipRequestStop, async (payload, ct) =>
+        {
+            var req = payload is { ValueKind: JsonValueKind.Object } body ? Json.Deserialize<StopOverlayVideoPayload>(body) : null;
+            await _chatOverlay.PublishStopClipRequestAsync(req?.RequestId, ct).ConfigureAwait(false);
             return new { ok = true };
         });
         _dispatcher.Register(Channels.VideoGetInfo, async (payload, ct) =>

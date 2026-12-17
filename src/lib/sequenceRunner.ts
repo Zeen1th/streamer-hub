@@ -25,6 +25,9 @@ export interface SequenceExecutionContext {
   clipCount?: number;
   /** Ids of the sequences that are calling this one (innermost last). Guards against loops. */
   callStack?: string[];
+  /** The chatter's roles, when the run came from chat (clip requests let mods and the streamer skip cooldowns). */
+  isMod?: boolean;
+  isBroadcaster?: boolean;
 }
 
 /** Chat reply when a Create Clip step fails and the sequence stops. */
@@ -92,6 +95,11 @@ export interface SequenceExecutionSinks {
     ctx: SequenceExecutionContext,
     link: YouTubeLink,
   ) => Promise<{ ok: boolean; status?: 'waiting' | 'queued'; position?: number; title?: string; error?: string }>;
+  /**
+   * Takes a viewer's Twitch clip request (`said` = the text with the link). Checks the command's rules, looks the clip
+   * up and queues it. `message` is the chat reply (empty = say nothing).
+   */
+  requestClip?: (step: SequenceStep, ctx: SequenceExecutionContext, said: string) => Promise<{ kind: string; message: string; position?: number; title?: string }>;
   /** App language, for the default chat messages of steps that never set their own. */
   language?: 'en' | 'ar';
   /** Waits for the clip just shown to end; resolves early when chat skips it. Falls back to a plain wait. */
@@ -745,6 +753,20 @@ export async function executeSequence(
             `[Sequence ${sequence.name}] Step ${i + 1}: Video request from ${who}: "${title}" ${waiting ? `waits for approval (#${res.position ?? 1})` : `is #${res.position ?? 1} in line`}`,
           );
           await post(videoMessageTemplate(step, waiting ? 'waiting' : 'queued', lang), title, res.position);
+          break;
+        }
+
+        case 'clip_request': {
+          const who = ctx.username || 'viewer';
+          const said = replaceSequenceTokens(step.clipRequest?.input?.trim() || '{input}', ctx).trim();
+          if (!sinks.requestClip) break;
+          const res = await sinks.requestClip(step, ctx, said);
+          log(
+            res.kind === 'queued' ? 'trigger' : 'system',
+            `[Sequence ${sequence.name}] Step ${i + 1}: Clip request from ${who}: ${res.kind === 'queued' ? `"${res.title ?? ''}" is #${res.position ?? 1} in line` : `refused (${res.kind})`}`,
+          );
+          const text = replaceSequenceTokens(res.message, ctx).trim();
+          if (text && sinks.sendChatMessage) await sinks.sendChatMessage(text);
           break;
         }
 
