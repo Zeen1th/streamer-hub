@@ -144,9 +144,9 @@ export function ClipRequestEditor({ lang, value, onChange }: ClipRequestEditorPr
   });
 
   return (
-    <div className="flex flex-col gap-3.5" dir={lang === 'ar' ? 'rtl' : 'ltr'}>
+    <div className="flex flex-col gap-3.5">
       <div className="rounded-md border border-fuchsia-500/25 bg-fuchsia-500/[0.07] p-3 text-[11.5px] leading-relaxed text-zinc-200">
-        <p>{tx('about')}</p>
+        <p dir="auto">{tx('about')}</p>
         <p className="mt-1.5 font-mono text-[11px] text-fuchsia-200/90" dir="ltr">!clipreq https://clips.twitch.tv/AwkwardHelplessSalamanderSwiftRage</p>
       </div>
 
@@ -168,7 +168,7 @@ export function ClipRequestEditor({ lang, value, onChange }: ClipRequestEditorPr
             </button>
           ))}
         </div>
-        <p className="text-[11px] text-muted">{tx('inputHint')}</p>
+        <p className="text-[11px] text-muted" dir="auto">{tx('inputHint')}</p>
       </div>
 
       {/* Limits */}
@@ -213,7 +213,7 @@ export function ClipRequestEditor({ lang, value, onChange }: ClipRequestEditorPr
             />
           </SliderBox>
         </div>
-        <p className="text-[11px] text-muted">{tx('cooldownHint')}</p>
+        <p className="text-[11px] text-muted" dir="auto">{tx('cooldownHint')}</p>
 
         <div className="mt-1 flex flex-col gap-3 border-t border-white/[0.06] pt-3">
           <div className="flex flex-col gap-1.5">
@@ -238,7 +238,7 @@ export function ClipRequestEditor({ lang, value, onChange }: ClipRequestEditorPr
               dir="ltr"
               className="h-9 font-mono text-[12.5px]"
             />
-            <p className="text-[11px] text-muted">{tx('blockedHint')}</p>
+            <p className="text-[11px] text-muted" dir="auto">{tx('blockedHint')}</p>
           </div>
         </div>
       </div>
@@ -299,7 +299,7 @@ export function ClipRequestEditor({ lang, value, onChange }: ClipRequestEditorPr
                 </button>
               ))}
             </div>
-            <p className="text-[11px] text-muted">{tx('captionTokens')}</p>
+            <p className="text-[11px] text-muted" dir="auto">{tx('captionTokens')}</p>
             <CaptionLookFields
               lang={lang}
               value={value}
@@ -335,7 +335,7 @@ export function ClipRequestEditor({ lang, value, onChange }: ClipRequestEditorPr
             />
           </div>
         </div>
-        <p className="text-[11px] text-muted">{tx('skipHint')}</p>
+        <p className="text-[11px] text-muted" dir="auto">{tx('skipHint')}</p>
       </div>
 
       {/* Chat replies */}
@@ -354,7 +354,7 @@ export function ClipRequestEditor({ lang, value, onChange }: ClipRequestEditorPr
             />
           </div>
         ))}
-        <p className="text-[11px] text-muted">{tx('messagesHint')}</p>
+        <p className="text-[11px] text-muted" dir="auto">{tx('messagesHint')}</p>
       </div>
 
       {/* OBS browser source */}
@@ -363,7 +363,7 @@ export function ClipRequestEditor({ lang, value, onChange }: ClipRequestEditorPr
           <Radio size={14} className="text-fuchsia-300" aria-hidden />
           <span>{tx('source')}</span>
         </div>
-        <p className="text-[11px] leading-relaxed text-fuchsia-100/85">{tx('sourceHint')}</p>
+        <p className="text-[11px] leading-relaxed text-fuchsia-100/85" dir="auto">{tx('sourceHint')}</p>
         <div className="flex items-center gap-2 pt-1">
           <input
             type="text"

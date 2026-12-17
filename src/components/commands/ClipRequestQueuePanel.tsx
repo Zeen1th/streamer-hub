@@ -77,7 +77,7 @@ export function ClipRequestQueuePanel({ lang, compact = false }: { lang: 'en' | 
   const running = !paused && (playing || queue.length === 0);
 
   return (
-    <div className="flex flex-col gap-3" dir={lang === 'ar' ? 'rtl' : 'ltr'}>
+    <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center gap-1.5">
         {running && playing ? (
           <Button size="sm" variant="outline" onClick={() => void store().pause(me)} className="h-[28px] gap-1.5 px-2.5 text-[11.5px]">
@@ -141,7 +141,7 @@ export function ClipRequestQueuePanel({ lang, compact = false }: { lang: 'en' | 
             <ClipRow request={playing} lang={lang} playing />
           </ul>
         ) : (
-          <p className="text-[11.5px] text-[#9aa3af]">{t(lang, 'clipreq.queue.nothingPlaying')}</p>
+          <p className="text-[11.5px] text-[#9aa3af]" dir="auto">{t(lang, 'clipreq.queue.nothingPlaying')}</p>
         )}
       </section>
 
@@ -151,7 +151,7 @@ export function ClipRequestQueuePanel({ lang, compact = false }: { lang: 'en' | 
           {queue.length > 0 && <span className="rounded-full bg-white/[0.08] px-1.5 font-mono text-[10px] text-white tabular-nums">{queue.length}</span>}
         </h4>
         {queue.length === 0 ? (
-          <p className="text-[11.5px] leading-relaxed text-[#9aa3af]">{t(lang, 'clipreq.queue.empty')}</p>
+          <p className="text-[11.5px] leading-relaxed text-[#9aa3af]" dir="auto">{t(lang, 'clipreq.queue.empty')}</p>
         ) : (
           <ol className={cn('space-y-1.5', compact ? 'max-h-[300px] overflow-y-auto pe-1 -me-1' : undefined)}>
             {queue.map((request, index) => (
