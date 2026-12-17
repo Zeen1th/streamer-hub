@@ -682,6 +682,51 @@ Owner report: the app sat in the tray, connected, but caught nothing (no command
 
 Token refresh for the streamer is now single-flight (`RefreshStreamerTokenAsync`), since Twitch refresh tokens work once. Verified against real Twitch with a throwaway harness (fake token: one refresh ask, backoff 1-2-4-8 s; anonymous chat on a quiet channel: watchdog ping answered at ~100 s, no false reconnect). Not verified: a real dropped network in the live app.
 
+## 6h. TikTok LIVE chat (built 2026-12-17 on branch `claude/exciting-wozniak-0158cf`, not released)
+
+The streamer's TikTok LIVE chat is merged with Twitch chat in the chat overlay and the streamer chat dock, with a
+small Twitch / TikTok icon per line. Read-only: TikTok lines never reach commands, counters, auto-replies, AI,
+sequences, votes, stats, leaderboards or first chatter.
+
+- **Connection (unofficial).** TikTok has no public API for LIVE chat. `core/TikTok/TikTokLiveClient.cs` does what
+  the TikTok website does, ported from TikTok-Live-Connector: `GET tiktok.com/api-live/user/room` (room id, live
+  status 2 / offline 4, status code 19881007 = no such user), then asks Euler Stream
+  (`api.eulerstream.com/webcast/rooms/{id}/connect`) to sign the WebSocket URL (free tier, no API key, about
+  1500 calls/min shared; 429 = busy, 402 = wants a paid plan), then reads the webcast WebSocket (gzip protobuf,
+  heartbeat 10 s, ack, 35 s silence = dead). No TikTok login, password or cookie from the user. Offline is
+  re-checked every 30 s; errors back off 5 s → 120 s. It breaks if TikTok changes its web protocol or Euler
+  Stream changes or closes its free tier.
+- **Decoding.** `core/TikTok/ProtoWire.cs` (tiny protobuf reader/writer, no package) and `TikTokWebcast.cs` (chat,
+  gift, follow, like, join, stream ended; field numbers from tiktok-live-proto v3). `TikTokChatMapper.cs` turns
+  them into `ChatMessage` with `Platform = "tiktok"`, `UserId = "tiktok:<id>"`, `EventKind`/`EventCount`/
+  `EventLabel`/`EventImageUrl`; skips running gift streaks (only the final total) and more than one like line per
+  viewer per 30 s.
+- **Host.** `HostController.TikTok.cs` (partial): channels `tiktok/get-status`, `tiktok/connect`,
+  `tiktok/disconnect`; events `tiktok/chat-message` (a separate event, so nothing listening to Twitch chat sees it)
+  and `tiktok/status-changed` (idle / checking / offline / connecting / live / error with a code). Settings key
+  `tiktok` (`username`, `enabled`); it reconnects on start when enabled. Overlay lines go through
+  `PublishChatOverlayMessageAsync` (max 25 lines/s). The overlay socket has a new `platforms` envelope
+  (`twitch`, `tiktok`, `lang`) sent after `connected`/`disconnected` and when TikTok's state or the app language
+  changes.
+- **UI.** `src/lib/chatPlatforms.ts` (icon visibility, time-ordered merge with a 30 s window, event text in EN/AR,
+  platform switches), `src/overlay/PlatformIcon.tsx` (SVG tiles, Simple Icons glyphs, CC0). Per overlay:
+  `settings.platforms` (show TikTok, icons auto/always/hidden, before the name / before the message, one name
+  colour per platform, TikTok event lines: gifts on, follows / likes / joins off). Auto icons = both platforms
+  connected, or lines from both on screen. Edited in Chat → overlay → "Twitch & TikTok"; the editor's sample chat
+  gets TikTok lines once a TikTok username is set. Settings → Connections → TikTok LIVE (`TikTokSettings.tsx`,
+  `tiktokStore.ts`). TikTok lines have no mod actions and no reply in the dock.
+- **Unchanged for Twitch-only users**: no TikTok username = no TikTok samples, no icons (auto), same filters.
+- **Mock.** `npm run dev`: connect any name (`missing…` = not found, `offline…` = not live); a line every 4.5 s, or
+  `__mockHost.simulateTikTokChat()` in the console.
+- **Tests.** Task2 `TikTokTests.cs` (decoding from hand-built protobuf, gzip frame, mapping, username / room /
+  cookie parsing); `src/lib/chatPlatforms.test.mjs` (ordering, icons, event text, defaults for old settings,
+  filters). Task3/Task4 overlay tests expect the new `platforms` envelope.
+- **Verified live** (2026-12-17, throwaway harness against public lives, e.g. @cnn): signing without a key, chat,
+  likes, joins and follows arrive with avatars and millisecond times. **Not verified:** gifts on a real LIVE, the
+  whole flow inside the WebView2 app, a TikTok LIVE that ends while connected, the owner's own account.
+- **Owner decisions open:** rely on Euler Stream's free tier (or add a paid key field later); whether likes / joins
+  should ever default on; OBS event lines use the app language.
+
 ## 7. Where an earlier session ended (v0.4.8 to v0.4.13)
 
 Shipped in order: If/Else + nested display, duel protected viewers (per-viewer replies), commands table + slim inspector, 110% default scale + native WebView zoom + steady slider, auto-updates + What's New, Run Another Sequence, repeating timers, scrollable studio menus, Undo/Redo, the chat box work (slash commands, emote picker/suggestions, 7TV global, gifts strip), and v0.4.12 (customizable Home dashboard with leaderboards, the Fluent theme with native Mica, shield for Smart Timeout/Timeout/Ban, play-then-shield duels), and v0.4.13 (settings durability, automatic backups and a Restore button). Feature details are in sections 2.6b to 2.6m.

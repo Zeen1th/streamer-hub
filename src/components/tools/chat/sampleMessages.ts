@@ -23,8 +23,90 @@ function build(sample: Sample): NormalizedChatOverlayMessage {
  * one-word message. Designing against a set of tidy short messages is how you
  * ship an overlay that falls apart the moment real chat arrives.
  */
-export function editSampleMessages(lang: 'en' | 'ar'): NormalizedChatOverlayMessage[] {
+export function editSampleMessages(lang: 'en' | 'ar', options: { tiktok?: boolean } = {}): NormalizedChatOverlayMessage[] {
   const ar = lang === 'ar';
+  const twitch = twitchSamples(ar);
+  if (!options.tiktok) return twitch;
+  // Merged chat: TikTok lines slotted between the Twitch ones, as a live mixed chat would look
+  const tiktok = tiktokSampleMessages(lang);
+  return [twitch[0], tiktok[0], twitch[1], twitch[2], tiktok[1], twitch[3], twitch[4], tiktok[2], twitch[5], twitch[6], tiktok[3], twitch[7]];
+}
+
+/**
+ * TikTok LIVE lines for designing a merged Twitch + TikTok overlay offline: a chat line in each script and the
+ * event kinds the overlay can show (a gift, a follow).
+ */
+export function tiktokSampleMessages(lang: 'en' | 'ar'): NormalizedChatOverlayMessage[] {
+  const ar = lang === 'ar';
+  return [
+    build({
+      id: 'sample-tiktok-ar',
+      platform: 'tiktok',
+      username: 'نورة',
+      userLogin: 'noura.plays',
+      userId: 'tiktok:sample-1',
+      avatarUrl: makeSampleAvatar('#fe2c55', '#be123c', 'ن'),
+      isBroadcaster: false,
+      isMod: false,
+      isVip: false,
+      isSubscriber: false,
+      message: 'السلام عليكم من تيك توك',
+      emotes: [],
+      color: '',
+    }),
+    build({
+      id: 'sample-tiktok-en',
+      platform: 'tiktok',
+      username: 'leo.clips',
+      userLogin: 'leo.clips',
+      userId: 'tiktok:sample-2',
+      avatarUrl: makeSampleAvatar('#25f4ee', '#0e7490', 'L'),
+      isBroadcaster: false,
+      isMod: true,
+      isVip: false,
+      isSubscriber: false,
+      message: ar ? 'نتابعكم من تيك توك' : 'watching from TikTok, gg!',
+      emotes: [],
+      color: '',
+    }),
+    build({
+      id: 'sample-tiktok-gift',
+      platform: 'tiktok',
+      eventKind: 'gift',
+      eventLabel: 'Rose',
+      eventCount: 5,
+      username: 'khaled_99',
+      userLogin: 'khaled_99',
+      userId: 'tiktok:sample-3',
+      avatarUrl: makeSampleAvatar('#f97316', '#c2410c', 'K'),
+      isBroadcaster: false,
+      isMod: false,
+      isVip: false,
+      isSubscriber: false,
+      message: 'sent Rose x5',
+      emotes: [],
+      color: '',
+    }),
+    build({
+      id: 'sample-tiktok-follow',
+      platform: 'tiktok',
+      eventKind: 'follow',
+      username: 'mia.moon',
+      userLogin: 'mia.moon',
+      userId: 'tiktok:sample-4',
+      avatarUrl: makeSampleAvatar('#a855f7', '#6d28d9', 'M'),
+      isBroadcaster: false,
+      isMod: false,
+      isVip: false,
+      isSubscriber: false,
+      message: 'followed',
+      emotes: [],
+      color: '',
+    }),
+  ];
+}
+
+function twitchSamples(ar: boolean): NormalizedChatOverlayMessage[] {
   return [
     build({
       id: 'sample-broadcaster',

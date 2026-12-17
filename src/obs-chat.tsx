@@ -33,6 +33,8 @@ import type { ChatMessage, ChatOverlaySettings, EmoteRange, TwitchGiftEvent } fr
 import { DEFAULT_CHAT_OVERLAY_SETTINGS } from './lib/chatOverlay';
 import { resolveFontStack } from './overlay/tokens';
 import { loadSavedDockSettings, type ObsChatDockSettings } from './store/obsChatStore';
+import { insertByTime, platformIconsVisible, platformOf, tiktokEventText, type LivePlatforms } from './lib/chatPlatforms';
+import { PlatformIcon } from './overlay/PlatformIcon';
 import { reloadIfStale } from './lib/overlayVersion';
 
 type EnvelopeKind =
@@ -47,7 +49,8 @@ type EnvelopeKind =
   | 'emotes'
   | 'notice'
   | 'gift'
-  | 'reload';
+  | 'reload'
+  | 'platforms';
 
 const KNOWN_KINDS: readonly EnvelopeKind[] = [
   'hello',
@@ -62,6 +65,7 @@ const KNOWN_KINDS: readonly EnvelopeKind[] = [
   'notice',
   'gift',
   'reload',
+  'platforms',
 ];
 
 interface OverlayEnvelope {
@@ -97,6 +101,12 @@ function ObsChatDockApp() {
   const [settings, setSettings] = useState<ChatOverlaySettings>(DEFAULT_CHAT_OVERLAY_SETTINGS);
   const [dockSettings, setDockSettings] = useState<ObsChatDockSettings>(() => loadSavedDockSettings());
   const [messages, setMessages] = useState<DockMessageItem[]>([]);
+  const [livePlatforms, setLivePlatforms] = useState<LivePlatforms>({ twitch: false, tiktok: false });
+  const [eventLang, setEventLang] = useState<'en' | 'ar'>('en');
+  const showPlatformIcons = useMemo(
+    () => platformIconsVisible(settings.platforms.iconMode, livePlatforms, messages.slice(-60)),
+    [settings.platforms.iconMode, livePlatforms, messages],
+  );
   const [providers, setProviders] = useState<Record<string, ThirdPartyEmoteMap>>({});
   const [connected, setConnected] = useState(false);
   const [inputMsg, setInputMsg] = useState('');
@@ -327,8 +337,9 @@ function ObsChatDockApp() {
             const raw = envelope.payload as Partial<ChatMessage>;
             const active = settingsRef.current;
             const verdict = applyChatFilters(
-              { username: raw?.username ?? '', message: raw?.message ?? '' },
+              { username: raw?.username ?? '', message: raw?.message ?? '', platform: raw?.platform, eventKind: raw?.eventKind },
               active.filters,
+              active.platforms,
             );
             if (!verdict.visible) return;
 
@@ -340,9 +351,16 @@ function ObsChatDockApp() {
             }
 
             setMessages((current) => {
-              const next = [...current, message];
+              // Twitch and TikTok lines merged in send-time order
+              const next = insertByTime(current, message);
               return next.length > 500 ? next.slice(-500) : next;
             });
+            return;
+          }
+          case 'platforms': {
+            const payload = envelope.payload as { twitch?: boolean; tiktok?: boolean; lang?: string } | undefined;
+            setLivePlatforms({ twitch: payload?.twitch === true, tiktok: payload?.tiktok === true });
+            setEventLang(payload?.lang === 'ar' ? 'ar' : 'en');
             return;
           }
           case 'reload': {
@@ -518,6 +536,9 @@ function ObsChatDockApp() {
                     onTimeout={handleTimeout}
                     onBan={handleBan}
                     onDelete={handleDelete}
+                    showPlatformIcon={showPlatformIcons}
+                    platformSettings={settings.platforms}
+                    eventLang={eventLang}
                   />
                 ))}
               </div>
@@ -565,6 +586,9 @@ interface DockMessageRowProps {
   onTimeout: (user: string) => void;
   onBan: (user: string) => void;
   onDelete: (id: string) => void;
+  showPlatformIcon?: boolean;
+  platformSettings?: ChatOverlaySettings['platforms'];
+  eventLang?: 'en' | 'ar';
 }
 
 function DockMessageRow({
@@ -576,11 +600,20 @@ function DockMessageRow({
   onTimeout,
   onBan,
   onDelete,
+  showPlatformIcon = false,
+  platformSettings,
+  eventLang = 'en',
 }: DockMessageRowProps) {
   const [hovered, setHovered] = useState(false);
-  const isRtl = isRtlText(message.message);
+  const platform = platformOf(message);
+  const isTikTok = platform === 'tiktok';
+  const eventText = message.eventKind
+    ? tiktokEventText(message.eventKind, { count: message.eventCount, label: message.eventLabel, lang: eventLang })
+    : null;
+  const isRtl = eventText ? eventLang === 'ar' : isRtlText(message.message);
   const timeStr = formatTime(message.timestamp);
-  const userColor = ensureReadableColor(message.color);
+  const platformColor = isTikTok ? platformSettings?.tiktokNameColor : platformSettings?.twitchNameColor;
+  const userColor = ensureReadableColor(platformColor || message.color);
   const nameSize = dockSettings.nameFontSize || dockSettings.fontSize || 13;
   const textSize = dockSettings.textFontSize || dockSettings.fontSize || 13;
 
@@ -663,9 +696,12 @@ function DockMessageRow({
           </span>
         )}
 
+        {showPlatformIcon && <PlatformIcon platform={platform} size="15px" className="self-center rounded-[4px]" />}
+
         {/* Username */}
         <button
           type="button"
+          disabled={isTikTok}
           onClick={() => onMention(message.username)}
           className="font-bold hover:underline cursor-pointer select-text text-start"
           style={{ color: userColor, fontSize: `${nameSize}px`, fontFamily: fontStack }}
@@ -683,6 +719,11 @@ function DockMessageRow({
         >
           {message.deleted ? (
             <em className="text-rose-400 font-mono text-[11.5px] italic select-none">Message deleted by moderator</em>
+          ) : eventText ? (
+            <span className={`inline-flex items-center gap-1 ${message.eventKind === 'gift' ? 'font-semibold' : 'italic text-white/75'}`}>
+              {message.eventImageUrl && <img src={message.eventImageUrl} alt="" className="size-4 object-contain" referrerPolicy="no-referrer" />}
+              {eventText}
+            </span>
           ) : (
             <DockMessageText
               text={message.message}
@@ -695,7 +736,7 @@ function DockMessageRow({
       </div>
 
       {/* Floating Action Buttons on Hover */}
-      {hovered && !message.deleted && (
+      {hovered && !message.deleted && !isTikTok && (
         <div className="absolute end-2 -top-3 z-20 flex items-center gap-1 rounded-md border border-white/20 bg-[#1e2732] px-1 py-0.5 shadow-xl select-none">
           {/* Mention */}
           <button

@@ -53,6 +53,7 @@ import { SecondsBox, SettingGroup, SettingRow } from './SettingRow';
 import { useAutoReplyStore } from '../../../store/autoReplyStore';
 import { ResetCard } from './ResetCard';
 import { LeadModRestoreCard } from './LeadModRestoreCard';
+import { TikTokSettings } from './TikTokSettings';
 import { StreamPerksSettings } from './StreamPerksSettings';
 import { FirstBoardCard } from './FirstBoardCard';
 import { KeybindSettings } from './KeybindSettings';
@@ -607,6 +608,7 @@ export function SettingsView() {
               </>
             )}
           </SettingGroup>
+          <TikTokSettings />
           <LeadModRestoreCard />
           <StreamPerksSettings />
           <FirstBoardCard />

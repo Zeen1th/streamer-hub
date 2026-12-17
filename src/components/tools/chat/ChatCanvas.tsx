@@ -24,6 +24,9 @@ import { useSettingsStore } from '../../../store/settingsStore';
 import { t } from '../../../i18n/translations';
 import { Button } from '../../ui/Button';
 import { editSampleMessages } from './sampleMessages';
+import { useTikTokStore } from '../../../store/tiktokStore';
+import { useConnectionStore } from '../../../store/connectionStore';
+import { passesPlatformSwitches } from '../../../lib/chatPlatforms';
 import { shortcutKey } from '../../../lib/shortcutKey';
 
 export type CanvasMode = 'preview' | 'edit';
@@ -80,9 +83,19 @@ export function ChatCanvas({
   const isEdit = mode === 'edit';
   const scale = zoom === 'fit' ? fit : zoom;
 
+  // TikTok sample lines join the editor's sample chat once TikTok is set up (or icons are forced on), so a
+  // Twitch-only streamer keeps the sample chat they always had
+  const tiktokUsername = useTikTokStore((s) => s.username);
+  const tiktokLive = useTikTokStore((s) => s.status.state === 'live');
+  const twitchConnected = useConnectionStore((s) => s.twitchConnected);
+  const withTikTokSamples = tiktokUsername !== '' || settings.platforms.iconMode === 'always';
+  const livePlatforms = useMemo(() => ({ twitch: twitchConnected, tiktok: tiktokLive }), [twitchConnected, tiktokLive]);
   const messages = useMemo(
-    () => (isEdit ? editSampleMessages(lang) : liveMessages),
-    [isEdit, lang, liveMessages],
+    () =>
+      isEdit
+        ? editSampleMessages(lang, { tiktok: withTikTokSamples }).filter((m) => passesPlatformSwitches(m, settings.platforms))
+        : liveMessages,
+    [isEdit, lang, liveMessages, withTikTokSamples, settings.platforms],
   );
 
   // Measure the viewport so 'Fit' tracks panel resizes.
@@ -261,7 +274,7 @@ export function ChatCanvas({
 
   const toggleObsPreview = () => {
     const next = !store.obsPreviewEnabled;
-    void store.setObsPreviewEnabled(next, next ? editSampleMessages(lang) : undefined);
+    void store.setObsPreviewEnabled(next, next ? editSampleMessages(lang, { tiktok: withTikTokSamples }) : undefined);
   };
 
   return (
@@ -394,6 +407,7 @@ export function ChatCanvas({
               messages={messages}
               lang={lang}
               alwaysRenderBlock={isEdit}
+              livePlatforms={livePlatforms}
               selectedPart={isEdit ? selectedPart : null}
               onSelectPart={isEdit ? (part) => onSelectPart(part) : undefined}
               overlayChrome={

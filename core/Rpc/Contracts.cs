@@ -465,7 +465,56 @@ public sealed record ChatMessage
     public string? Color { get; init; }
     public string? CustomRewardId { get; init; }
     public bool IsSelf { get; init; }
+    /// <summary>Where the line came from: null or "twitch" for Twitch, "tiktok" for TikTok LIVE (display only, never runs commands).</summary>
+    public string? Platform { get; init; }
+    /// <summary>TikTok event lines: gift, follow, like or join. Null for a normal chat line.</summary>
+    public string? EventKind { get; init; }
+    /// <summary>How many: gifts in the streak, or likes sent.</summary>
+    public int? EventCount { get; init; }
+    /// <summary>The gift's name, for gift lines.</summary>
+    public string? EventLabel { get; init; }
+    /// <summary>The gift's picture, for gift lines.</summary>
+    public string? EventImageUrl { get; init; }
 }
+
+/// <summary>Where the TikTok LIVE chat reader stands. State is one of the <see cref="TikTokConnectionState"/> values.</summary>
+public sealed record TikTokStatus
+{
+    public string State { get; init; } = TikTokConnectionState.Idle;
+    public string Username { get; init; } = string.Empty;
+    public string? RoomId { get; init; }
+    /// <summary>user-not-found, rate-limited, sign-failed or network.</summary>
+    public string? Error { get; init; }
+    /// <summary>The technical reason, for the log and a tooltip.</summary>
+    public string? Detail { get; init; }
+    /// <summary>When the chat connection opened (ISO time), while live.</summary>
+    public string? Since { get; init; }
+}
+
+public static class TikTokConnectionState
+{
+    /// <summary>Not connected (no username, or the user pressed Disconnect).</summary>
+    public const string Idle = "idle";
+    /// <summary>Looking the account up.</summary>
+    public const string Checking = "checking";
+    /// <summary>The account is not live; checked again every 30 s.</summary>
+    public const string Offline = "offline";
+    public const string Connecting = "connecting";
+    /// <summary>Connected to the LIVE chat.</summary>
+    public const string Live = "live";
+    /// <summary>Something failed; retried with a growing wait.</summary>
+    public const string Error = "error";
+}
+
+public sealed record TikTokSettings
+{
+    /// <summary>The streamer's TikTok @username (without @). Empty = not set up.</summary>
+    public string Username { get; init; } = string.Empty;
+    /// <summary>Watch the account when the app starts (set by Connect, cleared by Disconnect).</summary>
+    public bool Enabled { get; init; }
+}
+
+public sealed record TikTokConnectRequest(string? Username);
 
 public enum ChatClearScope
 {

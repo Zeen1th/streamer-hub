@@ -5,7 +5,9 @@ import type {
   ChatOverlayFontFamily,
   ChatOverlaySettings,
   ChatOverlayTheme,
+  ChatPlatform,
   EmoteRange,
+  TikTokEventKind,
 } from '../rpc/contracts';
 import { CHAT_OVERLAY_CANVAS } from '../rpc/contracts.ts';
 import { presetTokensForLegacyTheme } from './chatOverlayPresets.ts';
@@ -101,6 +103,39 @@ export function createDefaultChatOverlaySettings(): ChatOverlaySettings {
       showSharedChat: true,
       showSharedSource: false,
     },
+    platforms: createDefaultPlatformSettings(),
+  };
+}
+
+/** Twitch + TikTok defaults: TikTok chat on, icons only while both are connected, only gifts among TikTok events. */
+export function createDefaultPlatformSettings(): ChatOverlaySettings['platforms'] {
+  return {
+    showTikTok: true,
+    iconMode: 'auto',
+    iconPosition: 'name',
+    twitchNameColor: '',
+    tiktokNameColor: '',
+    tiktokEvents: { gifts: true, follows: false, likes: false, joins: false },
+  };
+}
+
+/** Total function for the platforms section; anything missing or wrong falls back to the defaults. */
+export function normalizePlatformSettings(value: unknown): ChatOverlaySettings['platforms'] {
+  const d = createDefaultPlatformSettings();
+  if (!isRecord(value)) return d;
+  const events = isRecord(value.tiktokEvents) ? value.tiktokEvents : {};
+  return {
+    showTikTok: bool(value.showTikTok, d.showTikTok),
+    iconMode: oneOf(value.iconMode, ['auto', 'always', 'never'], d.iconMode),
+    iconPosition: oneOf(value.iconPosition, ['name', 'message'], d.iconPosition),
+    twitchNameColor: color(value.twitchNameColor, ''),
+    tiktokNameColor: color(value.tiktokNameColor, ''),
+    tiktokEvents: {
+      gifts: bool(events.gifts, d.tiktokEvents.gifts),
+      follows: bool(events.follows, d.tiktokEvents.follows),
+      likes: bool(events.likes, d.tiktokEvents.likes),
+      joins: bool(events.joins, d.tiktokEvents.joins),
+    },
   };
 }
 
@@ -128,6 +163,15 @@ export interface NormalizedChatOverlayMessage {
   sourceChannel?: string;
   /** The other channel's profile picture, when the host could resolve it. */
   sourceAvatarUrl?: string;
+  /** Where the line came from (absent on old saved previews = Twitch). */
+  platform?: ChatPlatform;
+  /** TikTok event lines: gift, follow, like or join. */
+  eventKind?: TikTokEventKind;
+  eventCount?: number;
+  eventLabel?: string;
+  eventImageUrl?: string;
+  /** Platform send time in epoch ms, used to keep the merged chat in time order. */
+  sentAtMs?: number;
 }
 
 /**
@@ -268,6 +312,7 @@ function normalizeV2(input: Record<string, unknown>): ChatOverlaySettings {
       showSharedChat: bool(filters.showSharedChat, d.filters.showSharedChat),
       showSharedSource: bool(filters.showSharedSource, d.filters.showSharedSource),
     },
+    platforms: normalizePlatformSettings(input.platforms),
     animation: {
       kind: oneOf(animation.kind, ['slide', 'fade', 'pop', 'glow', 'flip', 'off'], d.animation.kind),
       durationMs: int(animation.durationMs, L.animationDurationMs, d.animation.durationMs),
@@ -359,6 +404,12 @@ export function normalizeChatOverlayMessage(value: Partial<ChatMessage> | null |
     isSharedChat: input.isSharedChat === true,
     sourceChannel: trimAndCap(input.sourceChannel, 64) || undefined,
     sourceAvatarUrl: input.sourceAvatarUrl ? normalizeOptionalImageUrl(input.sourceAvatarUrl) : undefined,
+    platform: input.platform === 'tiktok' ? 'tiktok' : 'twitch',
+    eventKind: oneOf<TikTokEventKind | ''>(input.eventKind, ['gift', 'follow', 'like', 'join'], '') || undefined,
+    eventCount: typeof input.eventCount === 'number' && Number.isFinite(input.eventCount) ? Math.max(1, Math.min(1_000_000, Math.round(input.eventCount))) : undefined,
+    eventLabel: trimAndCap(input.eventLabel, 64) || undefined,
+    eventImageUrl: input.eventImageUrl ? normalizeOptionalImageUrl(input.eventImageUrl) : undefined,
+    sentAtMs: typeof input.sentAtMs === 'number' && Number.isFinite(input.sentAtMs) ? input.sentAtMs : undefined,
   };
 }
 

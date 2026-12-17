@@ -781,6 +781,33 @@ export interface ChatOverlayFilterSettings {
   showSharedSource: boolean;
 }
 
+/** When the small Twitch / TikTok icons show before each line. */
+export type ChatOverlayPlatformIconMode = 'auto' | 'always' | 'never';
+/** Where the platform icon sits: before the name, or before the message text. */
+export type ChatOverlayPlatformIconPosition = 'name' | 'message';
+
+export interface ChatOverlayTikTokEvents {
+  gifts: boolean;
+  follows: boolean;
+  likes: boolean;
+  joins: boolean;
+}
+
+/** Twitch + TikTok in one chat. Defaults leave a Twitch-only overlay exactly as it was. */
+export interface ChatOverlayPlatformSettings {
+  /** Show TikTok LIVE chat lines in this overlay. */
+  showTikTok: boolean;
+  /** auto = only while Twitch and TikTok are both connected (or both are on screen). */
+  iconMode: ChatOverlayPlatformIconMode;
+  iconPosition: ChatOverlayPlatformIconPosition;
+  /** One name colour for every Twitch name; empty = each viewer's own colour. */
+  twitchNameColor: string;
+  /** One name colour for every TikTok name; empty = the overlay's name colour. */
+  tiktokNameColor: string;
+  /** Which TikTok events show as lines. */
+  tiktokEvents: ChatOverlayTikTokEvents;
+}
+
 export interface ChatOverlayAnimationSettings {
   kind: ChatOverlayAnimation;
   durationMs: number;
@@ -799,6 +826,7 @@ export interface ChatOverlaySettings {
   badges: ChatOverlayBadgeStyleSettings;
   emotes: ChatOverlayEmoteSettings;
   filters: ChatOverlayFilterSettings;
+  platforms: ChatOverlayPlatformSettings;
   animation: ChatOverlayAnimationSettings;
 }
 
@@ -870,6 +898,38 @@ export interface ChatMessage {
   /** From the IRC `custom-reward-id` tag when redeemed via Channel Points */
   customRewardId?: string;
   isSelf?: boolean;
+  /** Where the line came from. Absent = Twitch. TikTok lines are display only and never run commands. */
+  platform?: ChatPlatform;
+  /** TikTok event lines (gift, follow, like, join). Absent for a normal chat line. */
+  eventKind?: TikTokEventKind;
+  /** Gifts in the streak, or likes sent. */
+  eventCount?: number;
+  /** The gift's name. */
+  eventLabel?: string;
+  /** The gift's picture. */
+  eventImageUrl?: string;
+}
+
+export type ChatPlatform = 'twitch' | 'tiktok';
+export type TikTokEventKind = 'gift' | 'follow' | 'like' | 'join';
+
+export type TikTokConnectionState = 'idle' | 'checking' | 'offline' | 'connecting' | 'live' | 'error';
+export type TikTokErrorCode = 'user-not-found' | 'rate-limited' | 'sign-failed' | 'network';
+
+export interface TikTokStatus {
+  state: TikTokConnectionState;
+  username: string;
+  roomId?: string;
+  error?: TikTokErrorCode | string;
+  detail?: string;
+  /** ISO time the chat connection opened, while live. */
+  since?: string;
+}
+
+export interface TikTokState {
+  username: string;
+  enabled: boolean;
+  status: TikTokStatus;
 }
 
 export type ChatSenderRole = 'bot' | 'broadcaster';
@@ -1013,6 +1073,9 @@ export const Channels = {
   TwitchBotForget: 'twitch/bot-forget',
   TwitchBotSimulate: 'twitch/bot-simulate',
   TwitchBotSetMain: 'twitch/bot-set-main',
+  TikTokGetStatus: 'tiktok/get-status',
+  TikTokConnect: 'tiktok/connect',
+  TikTokDisconnect: 'tiktok/disconnect',
   TwitchBotAuthorizeCancel: 'twitch/bot-authorize-cancel',
   TwitchBotReconnect: 'twitch/bot-reconnect',
   TwitchBotSetLeaderboard: 'twitch/bot-set-leaderboard',
@@ -1145,6 +1208,9 @@ export type ChannelName = (typeof Channels)[keyof typeof Channels];
 export const Events = {
   CoreStatusChanged: 'core/status-changed',
   TwitchChatMessage: 'twitch/chat-message',
+  /** TikTok LIVE lines: their own event, so they never reach commands, counters or stats. */
+  TikTokChatMessage: 'tiktok/chat-message',
+  TikTokStatusChanged: 'tiktok/status-changed',
   /** A profile resolved after its message was already published. */
   TwitchUserProfile: 'twitch/user-profile',
   /** A moderator deleted a message, timed out a user, or cleared chat. */
@@ -1208,6 +1274,9 @@ export interface HostApi {
   [Channels.TwitchBotAuthorize]: { request: undefined; response: { ok: boolean } };
   [Channels.TwitchBotForget]: { request: { login?: string } | undefined; response: { ok: boolean } };
   [Channels.TwitchBotSetMain]: { request: { login: string }; response: { ok: boolean } };
+  [Channels.TikTokGetStatus]: { request: void; response: TikTokState };
+  [Channels.TikTokConnect]: { request: { username: string }; response: { ok: boolean; username?: string; error?: string } };
+  [Channels.TikTokDisconnect]: { request: void; response: { ok: boolean } };
   /** Stops a bot login in progress, or clears its finished message. */
   [Channels.TwitchBotAuthorizeCancel]: { request: undefined; response: { ok: boolean } };
   [Channels.TwitchBotReconnect]: { request: { login: string }; response: { ok: boolean; error?: string } };
@@ -1596,6 +1665,8 @@ export interface AlertTempSettings {
 export interface EventMap {
   [Events.CoreStatusChanged]: ConnectionStatus;
   [Events.TwitchChatMessage]: ChatMessage;
+  [Events.TikTokChatMessage]: ChatMessage;
+  [Events.TikTokStatusChanged]: TikTokStatus;
   [Events.TwitchUserProfile]: { userId: string; avatarUrl: string; color?: string };
   [Events.TwitchChatCleared]: { scope: 'message' | 'user' | 'all'; id?: string };
   [Events.TwitchChannelPointsRedeemed]: ChannelPointsRedemption;

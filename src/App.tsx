@@ -21,6 +21,7 @@ import { useSequenceStore } from './store/sequenceStore';
 import { useVideoRequestStore } from './store/videoRequestStore';
 import { useChatOverlayStore, useObsChatOverlayStore } from './store/chatOverlayStore';
 import { useObsChatStore } from './store/obsChatStore';
+import { useTikTokStore } from './store/tiktokStore';
 import { useLogStore } from './store/logStore';
 import { useKeybindStore } from './store/keybindStore';
 import { useProfileStore } from './store/profileStore';
@@ -219,7 +220,8 @@ export default function App() {
     const offChat = rpc.on(Events.TwitchChatMessage, (message) => {
       // Shared chat: the other channel's viewers can still be seen in the overlay, but they are not our
       // viewers: no commands, counters, triggers, votes, stats, firsts or chatter list.
-      const shared = message.isSharedChat === true;
+      // A TikTok line never arrives here (it has its own event), but if one ever did it is display only too.
+      const shared = message.isSharedChat === true || message.platform === 'tiktok';
       if (!shared) {
         useChatterStore.getState().recordChatter({
           userId: message.userId,
@@ -245,6 +247,16 @@ export default function App() {
       useObsChatOverlayStore.getState().addMessage(message);
       useObsChatStore.getState().addMessage(message);
     });
+    // TikTok LIVE: shown in the overlays and the streamer chat only. Never passed to commands, counters,
+    // sequences, votes, stats or the chatter list, so a TikTok viewer cannot fire anything on Twitch.
+    const offTikTokChat = rpc.on(Events.TikTokChatMessage, (message) => {
+      const line = { ...message, platform: 'tiktok' as const };
+      useChatOverlayStore.getState().addMessage(line);
+      useObsChatOverlayStore.getState().addMessage(line);
+      useObsChatStore.getState().addMessage(line);
+    });
+    const offTikTokStatus = rpc.on(Events.TikTokStatusChanged, (status) => useTikTokStore.getState().setStatus(status));
+    void useTikTokStore.getState().load();
     // If the Twitch panel is already paired, push the current board so it is never stale after a restart
     startFirstBoardSync();
     const offRedemption = rpc.on(Events.TwitchChannelPointsRedeemed, (redemption) => {
@@ -376,7 +388,7 @@ export default function App() {
 
     return () => {
       disposed = true;
-      offStatus(); offMaximized(); offChat(); offRedemption(); offRaid(); offFollow(); offWatchStreak(); offObsStatus(); offProfile(); offCleared(); offCoreLog(); offKeybind(); offProfiles(); offTitle(); offVotes();
+      offStatus(); offMaximized(); offChat(); offTikTokChat(); offTikTokStatus(); offRedemption(); offRaid(); offFollow(); offWatchStreak(); offObsStatus(); offProfile(); offCleared(); offCoreLog(); offKeybind(); offProfiles(); offTitle(); offVotes();
       offAlertsProgress(); offAlertsCompleted(); offAlertsDownload(); offVideoEnded();
       window.clearInterval(poll);
     };

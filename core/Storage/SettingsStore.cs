@@ -63,6 +63,8 @@ public sealed class SettingsStore : IDisposable
         public bool? CloseToTray { get; init; }
         /// <summary>Give Lead Moderator back after a smart timeout through the logged-in Twitch dashboard window.</summary>
         public bool LeadModAutoRestore { get; init; }
+        /// <summary>TikTok LIVE chat reader: the @username and whether it is switched on.</summary>
+        public TikTokSettings TikTok { get; init; } = new();
         public PollState ActivePoll { get; init; } = new();
         /// <summary>Every command profile. The active one is also held in the top-level lists above, which are what the rest of the host reads.</summary>
         public List<CommandProfile> Profiles { get; init; } = new();
@@ -448,6 +450,17 @@ public sealed class SettingsStore : IDisposable
         ScheduleSave();
     }
 
+    public TikTokSettings TikTok
+    {
+        get { lock (_lock) return _document.TikTok ?? new TikTokSettings(); }
+    }
+
+    public void SetTikTok(TikTokSettings settings)
+    {
+        lock (_lock) _document = _document with { TikTok = settings };
+        ScheduleSave();
+    }
+
     public bool LeadModAutoRestore
     {
         get { lock (_lock) return _document.LeadModAutoRestore; }
@@ -812,6 +825,7 @@ public sealed class SettingsStore : IDisposable
                     StartupEnabled = old.StartupEnabled,
                     CloseToTray = old.CloseToTray,
                     LeadModAutoRestore = old.LeadModAutoRestore,
+                    TikTok = old.TikTok,
                 });
             }
             Flush();

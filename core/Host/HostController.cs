@@ -109,6 +109,9 @@ public sealed class ChatOverlayHostBridge
     public async Task SetConnectedAsync(bool connected, CancellationToken cancellationToken = default) =>
         await _server.SetConnectedAsync(connected, cancellationToken).ConfigureAwait(false);
 
+    public async Task SetPlatformsAsync(bool tiktokLive, string lang, CancellationToken cancellationToken = default) =>
+        await _server.SetPlatformsAsync(tiktokLive, lang, cancellationToken).ConfigureAwait(false);
+
     public async Task PublishProfileAsync(string userId, string? avatarUrl, string? color, CancellationToken cancellationToken = default) =>
         await _server.PublishProfileAsync(userId, avatarUrl, color, cancellationToken).ConfigureAwait(false);
 
@@ -149,7 +152,7 @@ public sealed class ChatOverlayHostBridge
         await _server.SetPreviewAsync(enabled, sampleMessages, "obs-chat", cancellationToken).ConfigureAwait(false);
 }
 
-public sealed class HostController : IDisposable
+public sealed partial class HostController : IDisposable
 {
     private sealed record SetCountPayload(string CounterId, int Count, string Source);
     private sealed record SaveCounterPayload(Counter? Counter);
@@ -504,6 +507,7 @@ public sealed class HostController : IDisposable
         Directory.CreateDirectory(Path.GetDirectoryName(_logPath)!);
         RegisterHandlers();
         WireTwitch();
+        WireTikTok();
         foreach (var bot in _settings.Bots) GetOrCreateBotSlot(bot.Login);
         RefreshKeybinds();
         LoadRecentGamingQuestions();
@@ -523,6 +527,7 @@ public sealed class HostController : IDisposable
     public async Task InitializeAsync()
     {
         Log("system", CoreStrings.L(Lang, "core-started"));
+        StartTikTokFromSettings();
         var tokens = _tokens.Load();
         if (tokens is null)
         {
@@ -1158,7 +1163,11 @@ public sealed class HostController : IDisposable
             var request = Json.Deserialize<SaveSettingsPayload>(payload ?? default);
             if (request?.Twitch is null) return Task.FromResult<object?>(new { ok = false });
             _settings.SetTwitch(request.Twitch);
-            if (request.Language is not null) _settings.SetLanguage(request.Language);
+            if (request.Language is not null)
+            {
+                _settings.SetLanguage(request.Language);
+                Task.Run(PublishTikTokPlatformsAsync);
+            }
             if (request.StartupEnabled.HasValue)
             {
                 _settings.SetStartupEnabled(request.StartupEnabled.Value);
@@ -3972,6 +3981,7 @@ public sealed class HostController : IDisposable
             _soundPlayer.Dispose();
             _obsWs.DisposeAsync().AsTask().GetAwaiter().GetResult();
             _eventSub.DisposeAsync().AsTask().GetAwaiter().GetResult();
+            _tiktok.DisposeAsync().AsTask().GetAwaiter().GetResult();
             _twitch.DisposeAsync().AsTask().GetAwaiter().GetResult();
             _dashboard?.Dispose();
             foreach (var slot in BotSlots()) slot.Client.DisposeAsync().AsTask().GetAwaiter().GetResult();

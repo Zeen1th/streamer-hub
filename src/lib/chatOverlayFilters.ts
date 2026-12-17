@@ -1,11 +1,32 @@
-import type { ChatOverlayFilterSettings } from '../rpc/contracts';
+import type { ChatOverlayFilterSettings, ChatOverlayPlatformSettings } from '../rpc/contracts';
 
 export interface FilterableMessage {
   username: string;
   message: string;
   /** True when the line came from the other channel's chat during shared chat. */
   shared?: boolean;
+  /** 'tiktok' for TikTok LIVE lines; anything else is Twitch. */
+  platform?: string;
+  /** TikTok event lines: gift, follow, like or join. */
+  eventKind?: string;
 }
+
+const EVENT_SWITCH: Record<string, keyof ChatOverlayPlatformSettings['tiktokEvents']> = {
+  gift: 'gifts',
+  follow: 'follows',
+  like: 'likes',
+  join: 'joins',
+};
+
+/** Used when a caller has no platform settings (an overlay saved before TikTok existed). */
+const DEFAULT_PLATFORMS: ChatOverlayPlatformSettings = {
+  showTikTok: true,
+  iconMode: 'auto',
+  iconPosition: 'name',
+  twitchNameColor: '',
+  tiktokNameColor: '',
+  tiktokEvents: { gifts: true, follows: false, likes: false, joins: false },
+};
 
 export type ChatFilterReason =
   | 'blocked-username'
@@ -13,7 +34,9 @@ export type ChatFilterReason =
   | 'command'
   | 'blocked-word'
   | 'too-short'
-  | 'shared';
+  | 'shared'
+  | 'platform'
+  | 'event';
 
 export type ChatFilterResult =
   | { visible: false; reason: ChatFilterReason }
@@ -29,9 +52,22 @@ export type ChatFilterResult =
 export function applyChatFilters(
   input: FilterableMessage,
   filters: ChatOverlayFilterSettings,
+  platforms: ChatOverlayPlatformSettings = DEFAULT_PLATFORMS,
 ): ChatFilterResult {
   const username = typeof input.username === 'string' ? input.username : '';
   const original = typeof input.message === 'string' ? input.message : '';
+
+  if (input.platform === 'tiktok') {
+    if (!platforms.showTikTok) return { visible: false, reason: 'platform' };
+    const eventSwitch = input.eventKind ? EVENT_SWITCH[input.eventKind] : undefined;
+    if (input.eventKind) {
+      // An unknown event kind is never shown; a known one follows its own switch
+      if (!eventSwitch || !platforms.tiktokEvents[eventSwitch]) return { visible: false, reason: 'event' };
+      // Event lines have no typed text: only the hidden-names list applies to them
+      if (matchesAnyPattern(username, filters.blockedUsernames)) return { visible: false, reason: 'blocked-username' };
+      return { visible: true, message: original };
+    }
+  }
 
   // A whole source can be hidden: lines from the other channel during shared chat
   if (filters.showSharedChat === false && input.shared === true) {

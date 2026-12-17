@@ -9,6 +9,7 @@ import type { ChatOverlaySettings } from '../rpc/contracts';
 import { CHAT_OVERLAY_CANVAS } from '../rpc/contracts';
 import { ChatMessageCard, type ChatOverlayPart, type OverlayLanguage } from './ChatMessageCard';
 import { blockPositionStyle, settingsToCssVars } from './tokens';
+import { platformIconsVisible, type LivePlatforms } from '../lib/chatPlatforms';
 
 export interface ChatSceneProps {
   settings: ChatOverlaySettings;
@@ -22,7 +23,13 @@ export interface ChatSceneProps {
   overlayChrome?: React.ReactNode;
   /** Editor only. Renders the block even when the overlay is disabled or empty. */
   alwaysRenderBlock?: boolean;
+  /** Which platforms are connected right now (drives the automatic platform icons). */
+  livePlatforms?: LivePlatforms;
+  /** Language of the app-written TikTok event lines (the OBS page gets it from the app); defaults to lang. */
+  eventLang?: OverlayLanguage;
 }
+
+const NOTHING_LIVE: LivePlatforms = { twitch: false, tiktok: false };
 
 /**
  * The overlay's visuals, shared verbatim by the OBS renderer and the in-app
@@ -41,11 +48,15 @@ export function ChatScene({
   onSelectPart,
   overlayChrome,
   alwaysRenderBlock = false,
+  livePlatforms = NOTHING_LIVE,
+  eventLang,
 }: ChatSceneProps) {
   const visible =
     settings.flow.displayMode === 'latest'
       ? messages.slice(-1)
       : messages.slice(-settings.flow.maxMessages);
+
+  const showPlatformIcon = platformIconsVisible(settings.platforms.iconMode, livePlatforms, visible);
 
   const showBlock = alwaysRenderBlock || (settings.enabled && visible.length > 0);
 
@@ -77,6 +88,8 @@ export function ChatScene({
                 lang={lang}
                 selectedPart={selectedPart}
                 onSelectPart={onSelectPart}
+                showPlatformIcon={showPlatformIcon}
+                eventLang={eventLang}
               />
             ))}
           </ol>

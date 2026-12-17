@@ -70,6 +70,8 @@ public sealed class ChatOverlayServer : IDisposable, IAsyncDisposable
     private IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>> _emoteProviders =
         new Dictionary<string, IReadOnlyDictionary<string, string>>();
     private bool _connected;
+    private bool _tiktokLive;
+    private string _lang = "en";
     private bool _previewEnabled;
     private IReadOnlyList<ChatMessage>? _previewMessages;
     private PollState _activePoll = new();
@@ -340,15 +342,34 @@ public sealed class ChatOverlayServer : IDisposable, IAsyncDisposable
 
     public async Task SetConnectedAsync(bool connected, CancellationToken cancellationToken = default)
     {
+        bool tiktok;
+        string lang;
         lock (_stateLock)
         {
             if (_connected == connected) return;
             _connected = connected;
+            tiktok = _tiktokLive;
+            lang = _lang;
         }
 
         await BroadcastAsync(
             connected ? ChatOverlayProtocol.Connected() : ChatOverlayProtocol.Disconnected(),
             cancellationToken).ConfigureAwait(false);
+        await BroadcastAsync(ChatOverlayProtocol.Platforms(connected, tiktok, lang), cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>TikTok LIVE chat connected or not, and the app language; sent to every chat page when either changes.</summary>
+    public async Task SetPlatformsAsync(bool tiktokLive, string lang, CancellationToken cancellationToken = default)
+    {
+        bool twitch;
+        lock (_stateLock)
+        {
+            if (_tiktokLive == tiktokLive && _lang == lang) return;
+            _tiktokLive = tiktokLive;
+            _lang = lang;
+            twitch = _connected;
+        }
+        await BroadcastAsync(ChatOverlayProtocol.Platforms(twitch, tiktokLive, lang), cancellationToken).ConfigureAwait(false);
     }
 
     public async Task ReloadAsync(CancellationToken cancellationToken = default) =>
@@ -655,6 +676,8 @@ public sealed class ChatOverlayServer : IDisposable, IAsyncDisposable
             {
                 ChatOverlaySettings settings;
                 bool connected;
+                bool tiktokLive;
+                string lang;
                 IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>> emotes;
                 lock (_stateLock)
                 {
@@ -667,6 +690,8 @@ public sealed class ChatOverlayServer : IDisposable, IAsyncDisposable
                         settings = _overlaySettings.TryGetValue(overlayId, out var s) ? s : _settings;
                     }
                     connected = _connected;
+                    tiktokLive = _tiktokLive;
+                    lang = _lang;
                     emotes = _emoteProviders;
                 }
 
@@ -681,6 +706,7 @@ public sealed class ChatOverlayServer : IDisposable, IAsyncDisposable
                 await client.SendAsync(
                     connected ? ChatOverlayProtocol.Connected() : ChatOverlayProtocol.Disconnected(),
                     cancellationToken).ConfigureAwait(false);
+                await client.SendAsync(ChatOverlayProtocol.Platforms(connected, tiktokLive, lang), cancellationToken).ConfigureAwait(false);
                 if (string.Equals(target, "obs-chat", StringComparison.OrdinalIgnoreCase))
                 {
                     TwitchGiftEvent[] gifts;
