@@ -10,6 +10,7 @@ import {
   Filter,
   Image as ImageIcon,
   LayoutGrid,
+  MessagesSquare,
   Palette,
   RefreshCw,
   Save,
@@ -46,6 +47,8 @@ import { Slider } from '../../ui/Slider';
 import { Switch } from '../../ui/Switch';
 import { editSampleMessages } from './sampleMessages';
 import { FeatureDemoButton } from '../../ui/FeatureDemoButton';
+import { PlatformIcon } from '../../../overlay/PlatformIcon';
+import { useTikTokStore } from '../../../store/tiktokStore';
 
 type SectionId =
   | 'presets'
@@ -57,11 +60,12 @@ type SectionId =
   | 'badges'
   | 'emotes'
   | 'filters'
+  | 'platforms'
   | 'animation'
   | 'obs';
 
 /** The tabs that group the sections, so the panel is a few short pages instead of one long scroll. */
-type TabId = 'presets' | 'layout' | 'card' | 'identity' | 'content' | 'filters' | 'obs';
+type TabId = 'presets' | 'layout' | 'card' | 'identity' | 'content' | 'filters' | 'platforms' | 'obs';
 
 const TABS: Array<{ id: TabId; en: string; ar: string }> = [
   { id: 'presets', en: 'Presets', ar: 'تصاميم جاهزة' },
@@ -70,6 +74,7 @@ const TABS: Array<{ id: TabId; en: string; ar: string }> = [
   { id: 'identity', en: 'Name & Avatar', ar: 'الاسم والصورة' },
   { id: 'content', en: 'Text & Emotes', ar: 'النص والإيموتات' },
   { id: 'filters', en: 'Filters', ar: 'الفلاتر' },
+  { id: 'platforms', en: 'Twitch & TikTok', ar: 'تويتش وتيك توك' },
   { id: 'obs', en: 'OBS', ar: 'OBS' },
 ];
 
@@ -84,6 +89,7 @@ const SECTION_TAB: Record<SectionId, TabId> = {
   text: 'content',
   emotes: 'content',
   filters: 'filters',
+  platforms: 'platforms',
   obs: 'obs',
 };
 
@@ -99,7 +105,8 @@ const SECTION_ORDER: Record<SectionId, number> = {
   text: 7,
   emotes: 8,
   filters: 9,
-  obs: 10,
+  platforms: 10,
+  obs: 11,
 };
 
 /** Which panel section a selected message part maps to. */
@@ -119,6 +126,8 @@ export function ChatSettingsPanel({ selectedPart }: ChatSettingsPanelProps) {
   const store = useChatStore();
   const target = useChatTarget();
   const settings = store.settings;
+  const tiktokStatus = useTikTokStore((s) => s.status);
+  const tiktokUsername = useTikTokStore((s) => s.username);
   const language = useSettingsStore((s) => s.language);
   const lang = language === 'ar' ? 'ar' : 'en';
   const sectionRefs = useRef<Partial<Record<SectionId, HTMLElement | null>>>({});
@@ -1043,6 +1052,108 @@ export function ChatSettingsPanel({ selectedPart }: ChatSettingsPanelProps) {
               hint={t(lang, 'chat.emoteOnlyScaleHint')}
               onChange={(emoteOnlyScale) => patch({ emotes: { emoteOnlyScale } })}
             />
+          </>,
+        )}
+
+        {/* Twitch & TikTok ------------------------------------------------ */}
+        {section(
+          'platforms',
+          t(lang, 'chat.section.platforms'),
+          <MessagesSquare size={14} className="text-accent-text" />,
+          <>
+            <div className="flex items-start gap-3 rounded-lg border border-hair bg-surface-1/60 px-3 py-2.5">
+              <span className="mt-0.5 flex shrink-0 items-center gap-1">
+                <PlatformIcon platform="twitch" size="18px" />
+                <PlatformIcon platform="tiktok" size="18px" />
+              </span>
+              <p className="min-w-0 font-sans text-xs leading-relaxed text-ink/70" dir="auto">
+                {tiktokStatus.state === 'live'
+                  ? t(lang, 'chat.platformsLive', { name: `\u2066@${tiktokStatus.username || tiktokUsername}\u2069` })
+                  : t(lang, 'chat.platformsIntro')}
+              </p>
+            </div>
+            <ToggleRow
+              label={t(lang, 'chat.showTikTok')}
+              hint={t(lang, 'chat.showTikTokHint')}
+              checked={settings.platforms.showTikTok}
+              onChange={(showTikTok) => patch({ platforms: { showTikTok } })}
+            />
+            <Field label={t(lang, 'chat.platformIcons')} hint={t(lang, 'chat.platformIconsHint')}>
+              <SegmentedControl
+                value={settings.platforms.iconMode}
+                onChange={(iconMode) => patch({ platforms: { iconMode } })}
+                options={[
+                  { value: 'auto', label: t(lang, 'chat.platformIconsAuto') },
+                  { value: 'always', label: t(lang, 'chat.platformIconsAlways') },
+                  { value: 'never', label: t(lang, 'chat.platformIconsNever') },
+                ]}
+              />
+            </Field>
+            {settings.platforms.iconMode !== 'never' && (
+              <Field label={t(lang, 'chat.platformIconPosition')}>
+                <SegmentedControl
+                  value={settings.platforms.iconPosition}
+                  onChange={(iconPosition) => patch({ platforms: { iconPosition } })}
+                  options={[
+                    { value: 'name', label: t(lang, 'chat.platformIconBeforeName') },
+                    { value: 'message', label: t(lang, 'chat.platformIconBeforeMessage') },
+                  ]}
+                />
+              </Field>
+            )}
+            <ToggleRow
+              label={t(lang, 'chat.twitchNameColorOwn')}
+              hint={t(lang, 'chat.twitchNameColorHint')}
+              checked={settings.platforms.twitchNameColor !== ''}
+              onChange={(on) => patch({ platforms: { twitchNameColor: on ? '#a970ff' : '' } })}
+            />
+            {settings.platforms.twitchNameColor !== '' && (
+              <ColorRow
+                label={t(lang, 'chat.twitchNameColor')}
+                value={settings.platforms.twitchNameColor}
+                onChange={(twitchNameColor) => patch({ platforms: { twitchNameColor } })}
+              />
+            )}
+            <ToggleRow
+              label={t(lang, 'chat.tiktokNameColorOwn')}
+              hint={t(lang, 'chat.tiktokNameColorHint')}
+              checked={settings.platforms.tiktokNameColor !== ''}
+              onChange={(on) => patch({ platforms: { tiktokNameColor: on ? '#ff5c7a' : '' } })}
+            />
+            {settings.platforms.tiktokNameColor !== '' && (
+              <ColorRow
+                label={t(lang, 'chat.tiktokNameColor')}
+                value={settings.platforms.tiktokNameColor}
+                onChange={(tiktokNameColor) => patch({ platforms: { tiktokNameColor } })}
+              />
+            )}
+            <div className="space-y-3 border-t border-hair pt-3">
+              <span className="block font-sans text-xs font-bold uppercase tracking-[0.12em] text-ink/70">
+                {t(lang, 'chat.tiktokEvents')}
+              </span>
+              <ToggleRow
+                label={t(lang, 'chat.tiktokEventGifts')}
+                checked={settings.platforms.tiktokEvents.gifts}
+                onChange={(gifts) => patch({ platforms: { tiktokEvents: { gifts } } })}
+              />
+              <ToggleRow
+                label={t(lang, 'chat.tiktokEventFollows')}
+                checked={settings.platforms.tiktokEvents.follows}
+                onChange={(follows) => patch({ platforms: { tiktokEvents: { follows } } })}
+              />
+              <ToggleRow
+                label={t(lang, 'chat.tiktokEventLikes')}
+                hint={t(lang, 'chat.tiktokEventLikesHint')}
+                checked={settings.platforms.tiktokEvents.likes}
+                onChange={(likes) => patch({ platforms: { tiktokEvents: { likes } } })}
+              />
+              <ToggleRow
+                label={t(lang, 'chat.tiktokEventJoins')}
+                hint={t(lang, 'chat.tiktokEventJoinsHint')}
+                checked={settings.platforms.tiktokEvents.joins}
+                onChange={(joins) => patch({ platforms: { tiktokEvents: { joins } } })}
+              />
+            </div>
           </>,
         )}
 

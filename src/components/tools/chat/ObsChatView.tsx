@@ -36,12 +36,26 @@ import { resolveFontStack } from '../../../overlay/tokens';
 import { rpc } from '../../../rpc';
 import { Channels, Events } from '../../../rpc/contracts';
 import { normalizeInstalledFontFamilies } from '../../../lib/fontChoices';
+import { passesPlatformSwitches, platformIconsVisible, platformOf, tiktokEventText } from '../../../lib/chatPlatforms';
+import { PlatformIcon } from '../../../overlay/PlatformIcon';
+import { useTikTokStore } from '../../../store/tiktokStore';
+import type { ChatOverlayPlatformSettings } from '../../../rpc/contracts';
 
 export function ObsChatView() {
   const store = useObsChatStore();
-  const messages = store.messages;
+  // TikTok lines follow the dock's platform switches (Chat > overlay editor with the dock selected)
+  const platformSettings = useObsChatOverlayStore((s) => s.settings.platforms);
+  const tiktokLive = useTikTokStore((s) => s.status.state === 'live');
+  const messages = useMemo(
+    () => store.messages.filter((m) => passesPlatformSwitches(m, platformSettings)),
+    [store.messages, platformSettings],
+  );
   const dockSettings = store.dockSettings;
   const twitchConnected = useConnectionStore((s) => s.twitchConnected);
+  const showPlatformIcons = useMemo(
+    () => platformIconsVisible(platformSettings.iconMode, { twitch: twitchConnected, tiktok: tiktokLive }, messages.slice(-60)),
+    [platformSettings.iconMode, twitchConnected, tiktokLive, messages],
+  );
   const twitchChannel = useConnectionStore((s) => s.twitchChannel);
   const broadcasterDisplayName = useConnectionStore((s) => s.broadcasterDisplayName);
   const language = useSettingsStore((s) => s.language);
@@ -413,6 +427,8 @@ export function ObsChatView() {
                       onBan={(u) => store.banUser(u)}
                       onDelete={(id) => store.deleteMessage(id)}
                       onShoutout={(u) => store.shoutoutUser(u)}
+                      showPlatformIcon={showPlatformIcons}
+                      platformSettings={platformSettings}
                     />
                   ))}
                 </div>
@@ -791,6 +807,8 @@ interface ChatMessageRowProps {
   onBan: (user: string) => void;
   onDelete: (id: string) => void;
   onShoutout: (user: string) => void;
+  showPlatformIcon?: boolean;
+  platformSettings?: ChatOverlayPlatformSettings;
 }
 
 function ChatMessageRow({
@@ -804,9 +822,16 @@ function ChatMessageRow({
   onBan,
   onDelete,
   onShoutout,
+  showPlatformIcon = false,
+  platformSettings,
 }: ChatMessageRowProps) {
   const [hovered, setHovered] = useState(false);
-  const isRtl = isRtlText(message.message);
+  const platform = platformOf(message);
+  const isTikTok = platform === 'tiktok';
+  const eventText = message.eventKind
+    ? tiktokEventText(message.eventKind, { count: message.eventCount, label: message.eventLabel, lang })
+    : null;
+  const isRtl = eventText ? lang === 'ar' : isRtlText(message.message);
 
   const timeStr = useMemo(() => {
     if (!message.timestamp) return '';
@@ -818,7 +843,8 @@ function ChatMessageRow({
     }
   }, [message.timestamp]);
 
-  const userColor = ensureReadableColor(message.color);
+  const platformColor = isTikTok ? platformSettings?.tiktokNameColor : platformSettings?.twitchNameColor;
+  const userColor = ensureReadableColor(platformColor || message.color);
   const nameSize = settings.nameFontSize ?? settings.fontSize ?? 13;
   const textSize = settings.textFontSize ?? settings.fontSize ?? 13;
 
@@ -883,11 +909,16 @@ function ChatMessageRow({
           </span>
         )}
 
+        {showPlatformIcon && (
+          <PlatformIcon platform={platform} size="16px" className="self-center rounded-[4px]" title={t(lang, isTikTok ? 'tiktok.lineFromTikTok' : 'tiktok.lineFromTwitch')} />
+        )}
+
         {/* Username */}
         <button
           type="button"
+          disabled={isTikTok}
           onClick={() => onMention(message.username)}
-          className="font-bold hover:underline cursor-pointer select-text text-start"
+          className="font-bold enabled:hover:underline enabled:cursor-pointer select-text text-start"
           style={{ color: userColor, fontSize: `${nameSize}px`, fontFamily: fontStack }}
           title={`Click to mention @${message.username}`}
         >
@@ -905,6 +936,11 @@ function ChatMessageRow({
         >
           {message.deleted ? (
             <em className="text-rose-400 font-mono text-[11.5px] italic select-none">{t(lang, 'obsChat.deleted')}</em>
+          ) : eventText ? (
+            <span className={`inline-flex items-center gap-1 ${message.eventKind === 'gift' ? 'font-semibold' : 'italic text-white/75'}`}>
+              {message.eventImageUrl && <img src={message.eventImageUrl} alt="" className="size-4 object-contain" referrerPolicy="no-referrer" />}
+              {eventText}
+            </span>
           ) : (
             <DockMessageText text={message.message} emotes={message.emotes} thirdParty={thirdParty} isRtl={isRtl} />
           )}
@@ -912,7 +948,7 @@ function ChatMessageRow({
       </div>
 
       {/* Floating Action Buttons on Hover */}
-      {hovered && !message.deleted && (
+      {hovered && !message.deleted && !isTikTok && (
         <div className="absolute end-2 -top-3 z-20 flex items-center gap-1 rounded-md border border-white/20 bg-[#1e2732] px-1 py-0.5 shadow-xl select-none">
           {/* Mention */}
           <button

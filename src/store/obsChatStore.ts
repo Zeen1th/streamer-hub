@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { insertByTime } from '../lib/chatPlatforms.ts';
 import type { ChatClearScope, ChatMessage } from '../rpc/contracts.ts';
 import { Channels } from '../rpc/contracts.ts';
 
@@ -239,7 +240,8 @@ export function createObsChatStore(deps: ObsChatStoreDeps = defaultDeps) {
           return state;
         }
 
-        const next = [...state.messages, item];
+        // Twitch and TikTok lines merged in send-time order
+        const next = insertByTime(state.messages, item);
         if (next.length > state.maxMessages) {
           next.splice(0, next.length - state.maxMessages);
         }

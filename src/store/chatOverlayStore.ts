@@ -7,6 +7,7 @@ import {
   normalizeChatOverlaySettings,
   type NormalizedChatOverlayMessage,
 } from '../lib/chatOverlay.ts';
+import { insertByTime } from '../lib/chatPlatforms.ts';
 import { applyChatFilters } from '../lib/chatOverlayFilters.ts';
 
 /**
@@ -290,8 +291,15 @@ export function createChatOverlayStore(
       // Filtering is applied here so the in-app preview and the OBS overlay
       // always agree on what is visible.
       const verdict = applyChatFilters(
-        { username: rawMessage.username ?? '', message: rawMessage.message ?? '', shared: rawMessage.isSharedChat === true },
+        {
+          username: rawMessage.username ?? '',
+          message: rawMessage.message ?? '',
+          shared: rawMessage.isSharedChat === true,
+          platform: rawMessage.platform,
+          eventKind: rawMessage.eventKind,
+        },
         state.settings.filters,
+        state.settings.platforms,
       );
       if (!verdict.visible) return;
 
@@ -346,7 +354,8 @@ export function createChatOverlayStore(
         timerId,
       };
 
-      const nextMessages = [...state.messages, overlayMessage];
+      // Twitch and TikTok lines merged in send-time order
+      const nextMessages = insertByTime(state.messages, overlayMessage);
       const maxLimit = state.settings.flow.maxMessages;
       const trimmed = nextMessages.length > maxLimit ? nextMessages.slice(-maxLimit) : nextMessages;
 

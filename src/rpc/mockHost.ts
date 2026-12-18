@@ -1,4 +1,4 @@
-import type { BotAccountStatus, BotAuthState, CommandProfileData, ProfilesState, ActionKeybind, AiPollOptionDto, AutoReply, AutoReplySettings, ChannelPointsRedemption, ChatMessage, ChatOverlayInstance, ChatOverlaySettings, CommandSequence, CompressAlertPayload, ConnectionStatus, Counter, GenerateAiPollPayload, GenerateGamingQuestionPayload, PollState, RpcEnvelope, ShowOverlayClipRequest, ShowOverlayImagePayload, ShowOverlayVideoPayload, TwitchCategory, TwitchDashboardState, TwitchRewardInfo, TwitchSettings, VideoEndReason } from './contracts';
+import type { BotAccountStatus, BotAuthState, CommandProfileData, ProfilesState, ActionKeybind, AiPollOptionDto, AutoReply, AutoReplySettings, ChannelPointsRedemption, ChatMessage, ChatOverlayInstance, ChatOverlaySettings, CommandSequence, CompressAlertPayload, ConnectionStatus, Counter, GenerateAiPollPayload, GenerateGamingQuestionPayload, PollState, RpcEnvelope, ShowOverlayClipRequest, ShowOverlayImagePayload, ShowOverlayVideoPayload, TwitchCategory, TwitchDashboardState, TwitchRewardInfo, TikTokStatus, TwitchSettings, VideoEndReason } from './contracts';
 import { Channels, Events, PROTOCOL_VERSION } from './contracts';
 import type { Transport } from './transport';
 import { createDefaultChatOverlaySettings } from '../lib/chatOverlay';
@@ -140,6 +140,12 @@ export class MockHost {
   private readonly listeners = new Set<(message: RpcEnvelope) => void>();
   private isMaximized = false;
   private twitchConnected = true;
+  /** TikTok LIVE in the browser preview: a fake account that goes live a moment after Connect. */
+  private tiktokUsername = '';
+  private tiktokEnabled = false;
+  private tiktokStatus: TikTokStatus = { state: 'idle', username: '' };
+  private tiktokTimers: number[] = [];
+  private tiktokLine = 0;
   private simulatedBot = false;
   /** Bot accounts added in the preview (the first one stands in for a saved bot). */
   private mockBots: Array<{ login: string; showOnLeaderboard: boolean }> = [{ login: 'mock_bot', showOnLeaderboard: false }];
@@ -219,6 +225,76 @@ export class MockHost {
       message: message.message,
       timestamp: new Date().toISOString(),
     });
+  }
+
+  /** A TikTok LIVE line in the browser preview (also callable from the console: __mockHost.simulateTikTokChat()). */
+  simulateTikTokChat(line?: Partial<ChatMessage>): void {
+    const samples: Array<Partial<ChatMessage>> = [
+      { username: 'نورة', userLogin: 'noura.plays', message: 'السلام عليكم من تيك توك' },
+      { username: 'Leo', userLogin: 'leo_clips', message: 'watching from TikTok, gg!' },
+      { username: 'Sara', userLogin: 'sara.k', message: 'what game is this?' },
+      { username: 'خالد', userLogin: 'khaled_99', eventKind: 'gift', eventLabel: 'Rose', eventCount: 5, message: 'sent Rose x5' },
+      { username: 'Mia', userLogin: 'mia.moon', message: 'hiii 💜' },
+      { username: 'Omar', userLogin: 'omar.fps', eventKind: 'follow', message: 'followed' },
+    ];
+    const pick = line ?? samples[this.tiktokLine++ % samples.length];
+    const name = pick.username ?? 'tiktok_viewer';
+    const letter = (name[0] || '?').toUpperCase();
+    const avatar = `data:image/svg+xml;utf8,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" rx="50" fill="#fe2c55"/><text x="50" y="56" text-anchor="middle" dominant-baseline="middle" font-family="system-ui, sans-serif" font-weight="700" font-size="44" fill="#ffffff">${letter}</text></svg>`)}`;
+    const now = Date.now();
+    this.emitEvent(Events.TikTokChatMessage, {
+      id: `tt-mock-${now}-${Math.random().toString(36).slice(2, 7)}`,
+      platform: 'tiktok',
+      username: name,
+      displayName: name,
+      userLogin: pick.userLogin ?? name.toLowerCase(),
+      userId: `tiktok:${pick.userLogin ?? name}`,
+      avatarUrl: pick.avatarUrl ?? avatar,
+      isBroadcaster: false,
+      isMod: false,
+      isVip: false,
+      isSubscriber: false,
+      message: pick.message ?? '',
+      timestamp: new Date(now).toISOString(),
+      sentAtMs: now,
+      eventKind: pick.eventKind,
+      eventCount: pick.eventCount,
+      eventLabel: pick.eventLabel,
+    } satisfies ChatMessage);
+  }
+
+  private setTikTokStatus(status: TikTokStatus): void {
+    this.tiktokStatus = status;
+    this.emitEvent(Events.TikTokStatusChanged, status);
+  }
+
+  private stopTikTok(): void {
+    for (const id of this.tiktokTimers) {
+      window.clearTimeout(id);
+      window.clearInterval(id);
+    }
+    this.tiktokTimers = [];
+  }
+
+  /** Mock rules: "@offline..." stays offline, "@missing..." is not found, anything else goes live after a second. */
+  private startTikTok(username: string): void {
+    this.stopTikTok();
+    this.setTikTokStatus({ state: 'checking', username });
+    this.tiktokTimers.push(window.setTimeout(() => {
+      if (username.startsWith('missing')) {
+        this.setTikTokStatus({ state: 'error', username, error: 'user-not-found', detail: 'no TikTok account with this @username' });
+        return;
+      }
+      if (username.startsWith('offline')) {
+        this.setTikTokStatus({ state: 'offline', username, roomId: '7000000000000000000' });
+        return;
+      }
+      this.setTikTokStatus({ state: 'connecting', username, roomId: '7000000000000000001' });
+      this.tiktokTimers.push(window.setTimeout(() => {
+        this.setTikTokStatus({ state: 'live', username, roomId: '7000000000000000001', since: new Date().toISOString() });
+        this.tiktokTimers.push(window.setInterval(() => this.simulateTikTokChat(), 4500));
+      }, 700));
+    }, 900));
   }
 
   simulateRedemption(redemption: Partial<ChannelPointsRedemption>): void {
@@ -649,6 +725,30 @@ export class MockHost {
           if (this.mainBot === login) this.mainBot = this.mockBots[0]?.login ?? '';
         }
         this.emitStatus();
+        this.respond(request, { ok: true });
+        break;
+      }
+      case Channels.TikTokGetStatus: {
+        this.respond(request, { username: this.tiktokUsername, enabled: this.tiktokEnabled, status: this.tiktokStatus });
+        break;
+      }
+      case Channels.TikTokConnect: {
+        const raw = (request.payload as { username?: string } | undefined)?.username ?? '';
+        const username = raw.trim().replace(/^.*tiktok\.com\/@/i, '').replace(/^@/, '').replace(/[/?#\s].*$/, '').replace(/[^a-zA-Z0-9_.]/g, '').toLowerCase().slice(0, 24);
+        if (!username) {
+          this.respond(request, { ok: false, error: 'invalid-username' });
+          break;
+        }
+        this.tiktokUsername = username;
+        this.tiktokEnabled = true;
+        this.startTikTok(username);
+        this.respond(request, { ok: true, username });
+        break;
+      }
+      case Channels.TikTokDisconnect: {
+        this.tiktokEnabled = false;
+        this.stopTikTok();
+        this.setTikTokStatus({ state: 'idle', username: '' });
         this.respond(request, { ok: true });
         break;
       }

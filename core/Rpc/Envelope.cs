@@ -179,12 +179,18 @@ public static class Channels
     public const string ObsWebsocketAutoDetect = "obs/websocket-auto-detect";
     public const string ObsGetAudioSources = "obs/get-audio-sources";
     public const string ObsMuteSource = "obs/mute-source";
+    public const string TikTokGetStatus = "tiktok/get-status";
+    public const string TikTokConnect = "tiktok/connect";
+    public const string TikTokDisconnect = "tiktok/disconnect";
 }
 
 public static class Events
 {
     public const string CoreStatusChanged = "core/status-changed";
     public const string TwitchChatMessage = "twitch/chat-message";
+    /// <summary>A TikTok LIVE chat or event line. Its own event so it can never reach commands, counters or stats.</summary>
+    public const string TikTokChatMessage = "tiktok/chat-message";
+    public const string TikTokStatusChanged = "tiktok/status-changed";
     /// <summary>A profile resolved after its message was already published.</summary>
     public const string TwitchUserProfile = "twitch/user-profile";
     /// <summary>A moderator deleted a message, timed out a user, or cleared chat.</summary>

@@ -138,7 +138,7 @@ using (var release = JsonDocument.Parse("""
         {
             var client = new ClientWebSocket();
             await client.ConnectAsync(new Uri(imageServer.WebSocketUrl + query), CancellationToken.None);
-            for (var i = 0; i < 4; i++) await ReceiveAsync(client); // app-version, hello, settings, disconnected
+            for (var i = 0; i < 5; i++) await ReceiveAsync(client); // app-version, hello, settings, disconnected, platforms
             return Listen(client);
         }
         async Task<bool> GotAsync(ClientWebSocket client, string kind)
@@ -595,6 +595,7 @@ try
     await ReceiveAsync(socket);
     await ReceiveAsync(socket);
     AssertEqual("disconnected", Kind(await ReceiveAsync(socket)), "safe initial disconnected state");
+    AssertEqual("platforms", Kind(await ReceiveAsync(socket)), "platform state follows the connection state");
 
     // Settings are owned and validated by the UI; the host carries them
     // verbatim. What matters here is round-trip fidelity - an arbitrary nested
@@ -633,6 +634,7 @@ try
 
     await bridge.SetConnectedAsync(true);
     AssertEqual("connected", Kind(await ReceiveAsync(socket)), "connected transition");
+    AssertEqual("platforms", Kind(await ReceiveAsync(socket)), "platforms after connecting");
 
     var message = new ChatMessage
     {
@@ -741,6 +743,7 @@ try
 
     await bridge.SetConnectedAsync(false);
     AssertEqual("disconnected", Kind(await ReceiveAsync(socket)), "disconnected transition");
+    AssertEqual("platforms", Kind(await ReceiveAsync(socket)), "platforms after disconnecting");
     Console.WriteLine("All Task 4 native host bridge tests passed.");
 }
 finally

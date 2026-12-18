@@ -21,6 +21,7 @@ import {
   type NormalizedChatOverlayMessage,
 } from './lib/chatOverlay';
 import { applyChatFilters } from './lib/chatOverlayFilters';
+import { insertByTime, type LivePlatforms } from './lib/chatPlatforms';
 import { mergeEmoteProviders, type ThirdPartyEmoteMap } from './lib/chatEmotes';
 import { ChatScene } from './overlay/ChatScene';
 import { ImageOverlayScene } from './overlay/ImageOverlayScene';
@@ -41,7 +42,8 @@ type EnvelopeKind =
   | 'reload'
   | 'preview'
   | 'show-image'
-  | 'hide-image';
+  | 'hide-image'
+  | 'platforms';
 
 const KNOWN_KINDS: readonly EnvelopeKind[] = [
   'hello',
@@ -57,6 +59,7 @@ const KNOWN_KINDS: readonly EnvelopeKind[] = [
   'preview',
   'show-image',
   'hide-image',
+  'platforms',
 ];
 
 interface OverlayEnvelope {
@@ -108,6 +111,8 @@ function OverlayApp() {
   const [providers, setProviders] = useState<Record<string, ThirdPartyEmoteMap>>({});
   const [overlayImage, setOverlayImage] = useState<ShowOverlayImagePayload | null>(null);
   const [fit, setFit] = useState(1);
+  const [livePlatforms, setLivePlatforms] = useState<LivePlatforms>({ twitch: false, tiktok: false });
+  const [eventLang, setEventLang] = useState<'en' | 'ar'>('en');
 
   const seenMessageIds = useRef(new Set<string>());
   const reconnectAttempt = useRef(0);
@@ -197,8 +202,15 @@ function OverlayApp() {
             const raw = envelope.payload as Partial<ChatMessage>;
             const active = settingsRef.current;
             const verdict = applyChatFilters(
-              { username: raw?.username ?? '', message: raw?.message ?? '', shared: raw?.isSharedChat === true },
+              {
+                username: raw?.username ?? '',
+                message: raw?.message ?? '',
+                shared: raw?.isSharedChat === true,
+                platform: raw?.platform,
+                eventKind: raw?.eventKind,
+              },
               active.filters,
+              active.platforms,
             );
             if (!verdict.visible) return;
 
@@ -245,13 +257,20 @@ function OverlayApp() {
             }
 
             setPreviewMessages(null);
-            setMessages((current) => [...current, message]);
+            // Twitch and TikTok lines are merged in send-time order (a list kept short; the scene shows the last few)
+            setMessages((current) => insertByTime(current, message).slice(-200));
 
               // 0 means messages never expire.
             const duration = active.flow.durationSeconds;
             if (duration > 0) {
               window.setTimeout(() => removeMessage(message.id), duration * 1000);
             }
+            return;
+          }
+          case 'platforms': {
+            const payload = envelope.payload as { twitch?: boolean; tiktok?: boolean; lang?: string } | undefined;
+            setLivePlatforms({ twitch: payload?.twitch === true, tiktok: payload?.tiktok === true });
+            setEventLang(payload?.lang === 'ar' ? 'ar' : 'en');
             return;
           }
           case 'reload': {
@@ -341,6 +360,8 @@ function OverlayApp() {
         messages={displayMessages}
         thirdParty={thirdParty}
         alwaysRenderBlock={Boolean(previewMessages && previewMessages.length > 0)}
+        livePlatforms={livePlatforms}
+        eventLang={eventLang}
       />
       <ImageOverlayScene image={overlayImage} onDismiss={() => setOverlayImage(null)} />
     </div>

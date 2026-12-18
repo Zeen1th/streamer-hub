@@ -69,6 +69,9 @@ async Task WebSocketConnectReceivesCurrentStateAsync()
     AssertEqual("hello", Kind(await ReceiveAsync(socket)), "first websocket message");
     AssertEqual("settings", Kind(await ReceiveAsync(socket)), "settings bootstrap");
     AssertEqual("disconnected", Kind(await ReceiveAsync(socket)), "connection bootstrap");
+    using var platforms = JsonDocument.Parse(await ReceiveAsync(socket));
+    AssertEqual("platforms", KindDocument(platforms), "platforms bootstrap");
+    AssertFalse(platforms.RootElement.GetProperty("payload").GetProperty("tiktok").GetBoolean(), "TikTok is off until it connects");
 }
 
 async Task BroadcastsChatSettingsAndConnectionChangesAsync()
@@ -91,6 +94,13 @@ async Task BroadcastsChatSettingsAndConnectionChangesAsync()
 
     await fixture.Server.SetConnectedAsync(true);
     AssertEqual("connected", Kind(await ReceiveAsync(socket)), "connected event");
+    AssertEqual("platforms", Kind(await ReceiveAsync(socket)), "platforms follow the Twitch connection");
+
+    await fixture.Server.SetPlatformsAsync(true, "ar");
+    using var live = JsonDocument.Parse(await ReceiveAsync(socket));
+    AssertEqual("platforms", KindDocument(live), "TikTok live event");
+    AssertTrue(live.RootElement.GetProperty("payload").GetProperty("tiktok").GetBoolean(), "TikTok live flag");
+    AssertEqual("ar", live.RootElement.GetProperty("payload").GetProperty("lang").GetString(), "event language");
 
     await fixture.Server.PublishChatMessageAsync(SampleMessage("message-2"));
     using var chatEnvelope = JsonDocument.Parse(await ReceiveAsync(socket));
@@ -99,6 +109,7 @@ async Task BroadcastsChatSettingsAndConnectionChangesAsync()
 
     await fixture.Server.SetConnectedAsync(false);
     AssertEqual("disconnected", Kind(await ReceiveAsync(socket)), "disconnected event");
+    AssertEqual("platforms", Kind(await ReceiveAsync(socket)), "platforms after disconnect");
 }
 
 async Task ReconnectGetsStateWithoutReplayingMessagesAsync()
@@ -234,6 +245,7 @@ static async Task DrainBootstrapAsync(ClientWebSocket socket)
     AssertEqual("settings", Kind(await ReceiveAsync(socket)), "bootstrap settings");
     var state = Kind(await ReceiveAsync(socket));
     AssertTrue(state is "connected" or "disconnected", "bootstrap connection state");
+    AssertEqual("platforms", Kind(await ReceiveAsync(socket)), "bootstrap platforms");
 }
 
 static async Task<string> ReceiveAsync(ClientWebSocket socket, int timeoutMilliseconds = 3000)

@@ -26,6 +26,10 @@ public static class ChatOverlayProtocol
 
     public static string Disconnected() => Serialize("disconnected", new { connected = false });
 
+    /// <summary>Which chats are connected (Twitch, TikTok LIVE) and the app's language, for the platform icons and TikTok event lines.</summary>
+    public static string Platforms(bool twitch, bool tiktok, string lang) =>
+        Serialize("platforms", new { twitch, tiktok, lang });
+
     /// <summary>
     /// A resolved user profile, sent after the message it belongs to.
     ///
