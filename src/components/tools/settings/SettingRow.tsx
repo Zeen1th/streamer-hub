@@ -46,11 +46,14 @@ export function SettingRow({ icon, title, description, children }: SettingRowPro
   return (
     <div className="setting-row flex min-h-[64px] items-center gap-4 rounded-[6px] border border-white/[0.07] bg-[#2a3036] px-4 py-3">
       {icon && <span className="grid size-5 shrink-0 place-items-center text-ink/85" aria-hidden>{icon}</span>}
-      <div className="min-w-0 flex-1">
-        <div dir="auto" className="text-start font-sans text-[13.5px] leading-5 text-ink">{title}</div>
-        {description && <div dir="auto" className="mt-0.5 text-start font-sans text-[12px] leading-4 text-muted">{description}</div>}
+      {/* A wide control drops under the text in a narrow window instead of squeezing it */}
+      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-2.5">
+        <div className="min-w-0 flex-[1_1_200px]">
+          <div dir="auto" className="text-start font-sans text-[13.5px] leading-5 text-ink">{title}</div>
+          {description && <div dir="auto" className="mt-0.5 text-start font-sans text-[12px] leading-4 text-muted">{description}</div>}
+        </div>
+        {children && <div className="flex max-w-full shrink-0 items-center gap-2">{children}</div>}
       </div>
-      {children && <div className="flex shrink-0 items-center gap-2">{children}</div>}
     </div>
   );
 }

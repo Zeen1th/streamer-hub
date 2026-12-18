@@ -82,7 +82,7 @@ export function TikTokSettings() {
         description={t(lang, 'tiktok.usernameHint')}
       >
         <form
-          className="flex items-center gap-2"
+          className="flex flex-wrap items-center gap-2"
           onSubmit={(event) => {
             event.preventDefault();
             if (canConnect) void connect(draft);

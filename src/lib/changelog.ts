@@ -19,6 +19,25 @@ export interface ChangelogEntry {
 /** Newest first. */
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '0.4.36',
+    en: {
+      added: [
+        'TikTok LIVE chat next to Twitch chat, in the chat overlay and the streamer chat, with an icon for each platform. Add your TikTok username in Settings › Connections. It is read-only and unofficial, so a change on TikTok can interrupt it.',
+        'Choose how TikTok looks in the overlay editor, in the new Twitch & TikTok tab: icons, name colors, and whether gifts, follows, likes and joins show.',
+        'Clip Requests: viewers send a Twitch clip link with !clipreq and it plays on stream from its own queue. Create it from New Command, then add its page to OBS.',
+      ],
+      fixed: [],
+    },
+    ar: {
+      added: [
+        'شات تيك توك لايف مع شات تويتش، في واجهة الشات وشات الستريمر، مع أيقونة لكل منصة. أضف اسم حسابك في تيك توك من الإعدادات › الاتصالات. للقراءة فقط وغير رسمي، لذلك قد يتوقف إذا غيّر تيك توك شيئاً.',
+        'اختر شكل تيك توك من تبويب «تويتش وتيك توك» الجديد في محرر واجهة الشات: الأيقونات وألوان الأسماء وظهور الهدايا والمتابعات والإعجابات والدخول.',
+        'طلبات الكليبات: يرسل المشاهدون رابط كليب من تويتش مع ‎!clipreq‎ ويُعرض في البث من قائمة انتظار خاصة به. أنشئه من «أمر جديد»، ثم أضف صفحته إلى OBS.',
+      ],
+      fixed: [],
+    },
+  },
+  {
     version: '0.4.35',
     en: {
       added: [

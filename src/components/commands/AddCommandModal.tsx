@@ -139,10 +139,10 @@ export function AddCommandModal({
         aria-modal="true"
         aria-labelledby="add-command-modal-title"
         data-od-id="add-command-modal"
-        className="flex w-full max-w-[620px] flex-col overflow-hidden rounded-[10px] border border-white/[0.12] bg-[#1A2228] text-[#F0F3F7] shadow-2xl animate-in zoom-in-95 duration-150"
+        className="flex max-h-full w-full max-w-[620px] flex-col overflow-hidden rounded-[10px] border border-white/[0.12] bg-[#1A2228] text-[#F0F3F7] shadow-2xl animate-in zoom-in-95 duration-150"
       >
         {/* Header */}
-        <header className="flex items-center justify-between border-b border-white/[0.08] bg-[#151C21] px-5 py-4">
+        <header className="flex shrink-0 items-center justify-between border-b border-white/[0.08] bg-[#151C21] px-5 py-4">
           <div className="flex items-center gap-3">
             <div className="flex size-8 items-center justify-center rounded-[7px] bg-[#6366F1]/15 text-[#A5B4FC] border border-[#6366F1]/30">
               <Sparkles size={16} />
@@ -172,7 +172,7 @@ export function AddCommandModal({
         </header>
 
         {/* Command Types Grid */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 p-5 bg-[#1A2228]">
+        <div className="grid min-h-0 grid-cols-1 sm:grid-cols-2 gap-3.5 overflow-y-auto p-5 bg-[#1A2228]">
           {COMMAND_OPTIONS.map((option, idx) => {
             const Icon = option.icon;
             return (
@@ -250,7 +250,7 @@ export function AddCommandModal({
         </div>
 
         {/* Footer */}
-        <footer className="flex items-center justify-between border-t border-white/[0.08] bg-[#151C21] px-5 py-3 text-[11.5px] text-[#9AA3AF]">
+        <footer className="flex shrink-0 items-center justify-between border-t border-white/[0.08] bg-[#151C21] px-5 py-3 text-[11.5px] text-[#9AA3AF]">
           <span>
             {lang === 'ar'
               ? 'يمكنك تعديل كافة إعدادات الأمر والبادئات لاحقاً.'
