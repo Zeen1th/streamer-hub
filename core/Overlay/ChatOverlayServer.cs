@@ -104,6 +104,7 @@ public sealed class ChatOverlayServer : IDisposable, IAsyncDisposable
 
     public Uri ImageOverlayUrl { get; private set; } = null!;
     public Uri ClipOverlayUrl { get; private set; } = null!;
+    public Uri ClipRequestOverlayUrl { get; private set; } = null!;
 
     public Uri WebSocketUrl { get; private set; } = null!;
 
@@ -113,6 +114,8 @@ public sealed class ChatOverlayServer : IDisposable, IAsyncDisposable
     public event Func<string, Task>? ChatDeleteMessageRequested;
     /// <summary>The image browser source finished a requested video: (requestId, reason).</summary>
     public event Func<string, string, Task>? VideoEnded;
+    /// <summary>The clip request browser source finished a requested clip: (requestId, reason).</summary>
+    public event Func<string, string, Task>? ClipRequestEnded;
 
     public async Task StartAsync(CancellationToken cancellationToken = default)
     {
@@ -142,6 +145,7 @@ public sealed class ChatOverlayServer : IDisposable, IAsyncDisposable
                     VoteOverlayUrl = new Uri($"http://127.0.0.1:{port}/vote-overlay.html");
                     ImageOverlayUrl = new Uri($"http://127.0.0.1:{port}/image-overlay.html");
                     ClipOverlayUrl = new Uri($"http://127.0.0.1:{port}/clip-overlay.html");
+                    ClipRequestOverlayUrl = new Uri($"http://127.0.0.1:{port}/clip-request-overlay.html");
                     WebSocketUrl = new Uri($"ws://127.0.0.1:{port}/ws");
                     _listener = listener;
                     _serverCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -284,6 +288,22 @@ public sealed class ChatOverlayServer : IDisposable, IAsyncDisposable
     public async Task PublishStopVideoAsync(string? requestId, CancellationToken cancellationToken = default)
     {
         await BroadcastAsync(ChatOverlayProtocol.StopVideo(requestId), "image-overlay", cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>True when at least one clip request browser source is connected.</summary>
+    public bool HasClipRequestOverlayClient =>
+        _clients.Values.Any(c => string.Equals(c.Target, "clip-request-overlay", StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>Viewer clip requests play on their own browser source only.</summary>
+    public async Task PublishShowClipRequestAsync(object payload, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(payload);
+        await BroadcastAsync(ChatOverlayProtocol.ShowClipRequest(payload), "clip-request-overlay", cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task PublishStopClipRequestAsync(string? requestId, CancellationToken cancellationToken = default)
+    {
+        await BroadcastAsync(ChatOverlayProtocol.StopClipRequest(requestId), "clip-request-overlay", cancellationToken).ConfigureAwait(false);
     }
 
     public void RegisterOverlays(IEnumerable<ChatOverlayInstance> overlays)
@@ -634,6 +654,8 @@ public sealed class ChatOverlayServer : IDisposable, IAsyncDisposable
 
                     else if (string.Equals(val, "clip-overlay", StringComparison.OrdinalIgnoreCase) || string.Equals(val, "clips", StringComparison.OrdinalIgnoreCase))
                         target = "clip-overlay";
+                    else if (string.Equals(val, "clip-request-overlay", StringComparison.OrdinalIgnoreCase) || string.Equals(val, "clip-requests", StringComparison.OrdinalIgnoreCase))
+                        target = "clip-request-overlay";
                 }
                 else if ((string.Equals(key, "id", StringComparison.OrdinalIgnoreCase) ||
                           string.Equals(key, "overlayId", StringComparison.OrdinalIgnoreCase)) &&
@@ -658,6 +680,10 @@ public sealed class ChatOverlayServer : IDisposable, IAsyncDisposable
         else if (context.Request.Url?.AbsolutePath.Contains("clip-overlay", StringComparison.OrdinalIgnoreCase) == true)
         {
             target = "clip-overlay";
+        }
+        else if (context.Request.Url?.AbsolutePath.Contains("clip-request-overlay", StringComparison.OrdinalIgnoreCase) == true)
+        {
+            target = "clip-request-overlay";
         }
 
         var id = Guid.NewGuid();
@@ -772,6 +798,17 @@ public sealed class ChatOverlayServer : IDisposable, IAsyncDisposable
                                     await VideoEnded.Invoke(requestId, reason).ConfigureAwait(false);
                                 }
                             }
+                            else if (kind == "clip-request-ended" && doc.RootElement.TryGetProperty("requestId", out var clipReqIdProp))
+                            {
+                                var requestId = clipReqIdProp.ValueKind == JsonValueKind.String ? clipReqIdProp.GetString() : null;
+                                var reason = doc.RootElement.TryGetProperty("reason", out var clipReasonProp) && clipReasonProp.ValueKind == JsonValueKind.String
+                                    ? clipReasonProp.GetString() ?? "ended"
+                                    : "ended";
+                                if (!string.IsNullOrWhiteSpace(requestId) && ClipRequestEnded is not null)
+                                {
+                                    await ClipRequestEnded.Invoke(requestId, reason).ConfigureAwait(false);
+                                }
+                            }
                             else if (kind == "delete-message" && doc.RootElement.TryGetProperty("messageId", out var delMidProp))
                             {
                                 var messageId = delMidProp.GetString();
@@ -816,6 +853,7 @@ public sealed class ChatOverlayServer : IDisposable, IAsyncDisposable
         var isVoteOverlayEntry = requestPath is "/vote-overlay" or "/vote-overlay.html";
         var isImageOverlayEntry = requestPath is "/image-overlay" or "/image-overlay.html";
         var isClipOverlayEntry = requestPath is "/clip-overlay" or "/clip-overlay.html";
+        var isClipRequestOverlayEntry = requestPath is "/clip-request-overlay" or "/clip-request-overlay.html";
         var relativePath = isOverlayEntry
             ? OverlayEntryPath()
             : isDockEntry
@@ -826,8 +864,10 @@ public sealed class ChatOverlayServer : IDisposable, IAsyncDisposable
                         ? ImageOverlayEntryPath()
                         : isClipOverlayEntry
                             ? ClipOverlayEntryPath()
+                        : isClipRequestOverlayEntry
+                            ? ClipRequestOverlayEntryPath()
                         : Uri.UnescapeDataString(requestPath.TrimStart('/')).Replace('\\', '/');
-        if (!isOverlayEntry && !isDockEntry && !isVoteOverlayEntry && !isImageOverlayEntry && !isClipOverlayEntry && !_allowedAssetPaths.Contains(relativePath))
+        if (!isOverlayEntry && !isDockEntry && !isVoteOverlayEntry && !isImageOverlayEntry && !isClipOverlayEntry && !isClipRequestOverlayEntry && !_allowedAssetPaths.Contains(relativePath))
         {
             _allowedAssetPaths = LoadOverlayAssetAllowlist();
             if (!_allowedAssetPaths.Contains(relativePath))
@@ -850,7 +890,7 @@ public sealed class ChatOverlayServer : IDisposable, IAsyncDisposable
         response.ContentType = ContentTypeFor(fullPath);
         response.Headers[HttpResponseHeader.CacheControl] = "no-store";
         response.Headers["X-Content-Type-Options"] = "nosniff";
-        var bytes = (isOverlayEntry || isDockEntry || isVoteOverlayEntry || isImageOverlayEntry || isClipOverlayEntry)
+        var bytes = (isOverlayEntry || isDockEntry || isVoteOverlayEntry || isImageOverlayEntry || isClipOverlayEntry || isClipRequestOverlayEntry)
             ? Encoding.UTF8.GetBytes(InjectRecoveryRegistration(await File.ReadAllTextAsync(fullPath, cancellationToken).ConfigureAwait(false)))
             : await File.ReadAllBytesAsync(fullPath, cancellationToken).ConfigureAwait(false);
         response.ContentLength64 = bytes.Length;
@@ -929,6 +969,11 @@ public sealed class ChatOverlayServer : IDisposable, IAsyncDisposable
         File.Exists(Path.Combine(_assetRoot, "clip-overlay.html"))
             ? "clip-overlay.html"
             : Path.Combine("src", "clip-overlay.html");
+
+    private string ClipRequestOverlayEntryPath() =>
+        File.Exists(Path.Combine(_assetRoot, "clip-request-overlay.html"))
+            ? "clip-request-overlay.html"
+            : Path.Combine("src", "clip-request-overlay.html");
 
     private string ImageOverlayEntryPath() =>
         File.Exists(Path.Combine(_assetRoot, "image-overlay.html"))
@@ -1117,7 +1162,7 @@ public sealed class ChatOverlayServer : IDisposable, IAsyncDisposable
             using var manifest = JsonDocument.Parse(File.ReadAllText(manifestPath));
             var root = manifest.RootElement;
             var entryKeys = new List<string>();
-            foreach (var target in new[] { "src/chat-overlay.html", "src/obs-chat.html", "src/vote-overlay.html", "src/image-overlay.html", "src/clip-overlay.html" })
+            foreach (var target in new[] { "src/chat-overlay.html", "src/obs-chat.html", "src/vote-overlay.html", "src/image-overlay.html", "src/clip-overlay.html", "src/clip-request-overlay.html" })
             {
                 if (root.TryGetProperty(target, out _))
                 {

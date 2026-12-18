@@ -838,7 +838,18 @@ const CAPTION_PLACEMENTS: ClipCaptionPlacement[] = ['below', 'above', 'overlay-b
 const CAPTION_BACKGROUNDS: ClipCaptionBackground[] = ['accent', 'dark', 'color', 'none'];
 
 /** Where the name line sits around the clip and what is behind it, with a small live preview. */
-function CaptionLookFields({ lang, value, onChange }: ClipStepEditorProps) {
+export function CaptionLookFields({
+  lang,
+  value,
+  onChange,
+  sample: sampleText,
+}: {
+  lang: 'en' | 'ar';
+  value: Pick<ClipSettings, 'position' | 'caption' | 'captionPlacement' | 'captionBackground' | 'captionColor' | 'captionOpacity'>;
+  onChange: (patch: Partial<ClipSettings>) => void;
+  /** Text for the preview band. Missing = the caption with sample names. */
+  sample?: string;
+}) {
   const tx = TEXT[lang];
   const fullscreen = value.position === 'fullscreen';
   const look = resolveClipCaptionLook(
@@ -846,7 +857,7 @@ function CaptionLookFields({ lang, value, onChange }: ClipStepEditorProps) {
     fullscreen,
   );
   const onPicture = isOverlayPlacement(look.placement);
-  const sample = (value.caption || CLIP_DEFAULT_CAPTION)
+  const sample = sampleText ?? (value.caption || CLIP_DEFAULT_CAPTION)
     .replace(/\{channel\}/gi, 'Streamer')
     .replace(/\{clip_title\}/gi, 'Clip')
     .replace(/\{clip_creator\}/gi, 'Viewer');

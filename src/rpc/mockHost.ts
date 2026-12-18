@@ -1,4 +1,4 @@
-import type { BotAccountStatus, BotAuthState, CommandProfileData, ProfilesState, ActionKeybind, AiPollOptionDto, AutoReply, AutoReplySettings, ChannelPointsRedemption, ChatMessage, ChatOverlayInstance, ChatOverlaySettings, CommandSequence, CompressAlertPayload, ConnectionStatus, Counter, GenerateAiPollPayload, GenerateGamingQuestionPayload, PollState, RpcEnvelope, ShowOverlayClipRequest, ShowOverlayImagePayload, ShowOverlayVideoPayload, TwitchCategory, TwitchDashboardState, TwitchRewardInfo, TikTokStatus, TwitchSettings, VideoEndReason } from './contracts';
+import type { BotAccountStatus, BotAuthState, CommandProfileData, ProfilesState, ActionKeybind, AiPollOptionDto, AutoReply, AutoReplySettings, ChannelPointsRedemption, ChatMessage, ChatOverlayInstance, ChatOverlaySettings, CommandSequence, CompressAlertPayload, ConnectionStatus, Counter, GenerateAiPollPayload, GenerateGamingQuestionPayload, PollState, RpcEnvelope, ShowOverlayClipRequest, ShowOverlayImagePayload, ShowOverlayVideoPayload, ShowClipRequestPayload, ClipRequestLookupResponse, TwitchCategory, TwitchDashboardState, TwitchRewardInfo, TikTokStatus, TwitchSettings, VideoEndReason } from './contracts';
 import { Channels, Events, PROTOCOL_VERSION } from './contracts';
 import type { Transport } from './transport';
 import { createDefaultChatOverlaySettings } from '../lib/chatOverlay';
@@ -191,6 +191,48 @@ export class MockHost {
   playingVideo: ShowOverlayVideoPayload | null = null;
   /** Every show-video payload, newest last (for the dev preview and tests). */
   readonly shownVideos: ShowOverlayVideoPayload[] = [];
+
+  /** The requested clip the mock clip request source is playing (set by clip-request/show). */
+  playingClipRequest: ShowClipRequestPayload | null = null;
+  readonly shownClipRequests: ShowClipRequestPayload[] = [];
+
+  /**
+   * Made-up clip lookups for the browser preview. Slugs with "Deleted" or "Missing" do not exist, "Long" is 58s,
+   * "Mine" is from the streamer's own channel, "Rude" is from the channel rudeguy; anything else is a 24s clip.
+   */
+  mockClipLookup(slug: string): ClipRequestLookupResponse {
+    if (!/^[A-Za-z0-9][A-Za-z0-9_-]{2,99}$/.test(slug)) return { ok: false, error: 'BAD_CLIP', clip: null };
+    if (/deleted|missing/i.test(slug)) return { ok: false, error: 'NOT_FOUND', clip: null };
+    const mine = /mine/i.test(slug);
+    const rude = /rude/i.test(slug);
+    const hue = [...slug].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 7);
+    const svg = `<svg xmlns='http://www.w3.org/2000/svg' width='160' height='90'><defs><linearGradient id='g' x2='1' y2='1'><stop offset='0' stop-color='hsl(${hue},60%,38%)'/><stop offset='1' stop-color='hsl(${(hue + 70) % 360},70%,22%)'/></linearGradient></defs><rect width='160' height='90' fill='url(#g)'/><circle cx='80' cy='45' r='16' fill='rgba(255,255,255,.25)'/><path d='M74 36 L90 45 L74 54 Z' fill='white'/></svg>`;
+    const titles = ['Clutch 1v4 to win the round', 'He did NOT see that coming', 'Chat goes wild after the boss fight', 'The cleanest jump of the year'];
+    return {
+      ok: true,
+      error: null,
+      clip: {
+        id: slug,
+        title: /long/i.test(slug) ? 'Full 58 second highlight reel' : titles[hue % titles.length],
+        broadcasterId: mine ? 'mock-broadcaster' : 'mock-other',
+        broadcasterName: mine ? 'MockStreamer' : rude ? 'RudeGuy' : 'ProGamer',
+        broadcasterLogin: mine ? 'mockstreamer' : rude ? 'rudeguy' : 'progamer',
+        isOwnChannel: mine,
+        creatorName: 'ClipFan',
+        durationSeconds: /long/i.test(slug) ? 58 : 24,
+        thumbnailUrl: `data:image/svg+xml,${encodeURIComponent(svg)}`,
+        viewCount: 1200,
+      },
+    };
+  }
+
+  /** Pretends the clip request browser source finished the clip it is playing (or `requestId`). */
+  simulateClipRequestEnded(requestId?: string, reason: VideoEndReason = 'ended'): void {
+    const id = requestId ?? this.playingClipRequest?.requestId;
+    if (!id) return;
+    if (this.playingClipRequest?.requestId === id) this.playingClipRequest = null;
+    this.emitEvent(Events.OverlayClipRequestEnded, { requestId: id, reason });
+  }
 
   /** Pretends the image browser source finished the video it is playing (or `requestId`). */
   simulateVideoEnded(requestId?: string, reason: VideoEndReason = 'ended'): void {
@@ -1411,6 +1453,28 @@ export class MockHost {
       case Channels.ChatOverlayStopVideo: {
         const stop = request.payload as { requestId?: string } | undefined;
         if (!stop?.requestId || this.playingVideo?.requestId === stop.requestId) this.playingVideo = null;
+        this.respond(request, { ok: true });
+        break;
+      }
+      case Channels.ClipRequestLookup: {
+        const lookup = request.payload as { slug?: string } | undefined;
+        this.respond(request, this.mockClipLookup(lookup?.slug ?? ''));
+        break;
+      }
+      case Channels.ClipRequestShow: {
+        const show = request.payload as ShowClipRequestPayload | undefined;
+        if (!show?.requestId || !show.clipId) {
+          this.respond(request, { ok: false, error: 'BAD_CLIP' });
+          break;
+        }
+        this.playingClipRequest = show;
+        this.shownClipRequests.push(show);
+        this.respond(request, { ok: true, error: null });
+        break;
+      }
+      case Channels.ClipRequestStop: {
+        const stop = request.payload as { requestId?: string } | undefined;
+        if (!stop?.requestId || this.playingClipRequest?.requestId === stop.requestId) this.playingClipRequest = null;
         this.respond(request, { ok: true });
         break;
       }

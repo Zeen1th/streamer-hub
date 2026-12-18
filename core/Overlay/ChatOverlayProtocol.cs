@@ -84,6 +84,13 @@ public static class ChatOverlayProtocol
     public static string StopVideo(string? requestId) =>
         Serialize("stop-video", new { requestId });
 
+    /// <summary>A viewer's Twitch clip request for the clip request browser source.</summary>
+    public static string ShowClipRequest(object payload) =>
+        Serialize("show-clip-request", payload);
+
+    public static string StopClipRequest(string? requestId) =>
+        Serialize("stop-clip-request", new { requestId });
+
     private static string ScopeName(ChatClearScope scope) => scope switch
     {
         ChatClearScope.Message => "message",

@@ -185,11 +185,59 @@ using (var release = JsonDocument.Parse("""
         await imageSource.SendAsync(Encoding.UTF8.GetBytes("{\"kind\":\"video-ended\",\"requestId\":\"r1\",\"reason\":\"cutoff\"}"), WebSocketMessageType.Text, true, CancellationToken.None);
         var got = await ended.Task.WaitAsync(TimeSpan.FromSeconds(5));
         AssertEqual(("r1", "cutoff"), got, "video-ended from the overlay reaches the host with its reason");
+
+        // Viewer clip requests: their own source only (not the shoutout clip or picture source), and it reports back
+        AssertTrue(!imageServer.HasClipRequestOverlayClient, "no clip request source is connected yet");
+        await imageServer.PublishShowClipRequestAsync(new { requestId = "q1", clipId = "SomeClipSlug" });
+        AssertTrue(!await GotAsync(clipSource, "show-clip-request"), "the shoutout clip source never plays requested clips");
+        AssertTrue(!await GotAsync(imageSource, "show-clip-request"), "the image source never plays requested clips");
+        using var clipRequestSource = await ConnectAsync("?target=clip-request-overlay");
+        AssertTrue(imageServer.HasClipRequestOverlayClient, "a clip request source is connected");
+        await imageServer.PublishShowClipRequestAsync(new { requestId = "q1", clipId = "SomeClipSlug" });
+        AssertTrue(await GotAsync(clipRequestSource, "show-clip-request"), "the clip request source plays the requested clip");
+        AssertTrue(!await GotAsync(clipSource, "show-clip-request"), "the shoutout clip source still does not");
+        await imageServer.PublishShowClipAsync(new { clipId = "c" });
+        AssertTrue(!await GotAsync(clipRequestSource, "show-clip"), "shoutout clips never go to the clip request source");
+        AssertTrue(await GotAsync(clipSource, "show-clip"), "shoutout clips still go to the clip source");
+        await imageServer.PublishStopClipRequestAsync("q1");
+        AssertTrue(await GotAsync(clipRequestSource, "stop-clip-request"), "the clip request source is told to stop");
+
+        var clipEnded = new TaskCompletionSource<(string, string)>(TaskCreationOptions.RunContinuationsAsynchronously);
+        imageServer.ClipRequestEnded += (id, reason) =>
+        {
+            clipEnded.TrySetResult((id, reason));
+            return Task.CompletedTask;
+        };
+        await clipRequestSource.SendAsync(Encoding.UTF8.GetBytes("{\"kind\":\"clip-request-ended\",\"requestId\":\"q1\",\"reason\":\"ended\"}"), WebSocketMessageType.Text, true, CancellationToken.None);
+        AssertEqual(("q1", "ended"), await clipEnded.Task.WaitAsync(TimeSpan.FromSeconds(5)), "clip-request-ended reaches the host");
     }
     finally
     {
         try { Directory.Delete(imageRoot, recursive: true); } catch { }
     }
+}
+
+// Viewer clip requests: one clip looked up by its slug
+{
+    AssertTrue(ClipLookup.IsValidSlug("AwkwardHelplessSalamanderSwiftRage"), "old CamelCase slugs are valid");
+    AssertTrue(ClipLookup.IsValidSlug("BrightTenderOkapiKappa-x9Yz_AbCdEf12"), "new slugs with - and _ are valid");
+    AssertTrue(!ClipLookup.IsValidSlug("bad slug"), "spaces are not valid");
+    AssertTrue(!ClipLookup.IsValidSlug("../etc"), "paths are not valid");
+    AssertTrue(!ClipLookup.IsValidSlug(null), "nothing is not valid");
+
+    var (clip, broadcasterId) = ClipLookup.ParseFirst("""
+    {"data":[{"id":"FunnySlug-abc","url":"https://clips.twitch.tv/FunnySlug-abc","broadcaster_id":"1234","broadcaster_name":"ProGamer",
+      "creator_name":"ClipFan","title":"Clutch 1v4","view_count":321,"created_at":"2026-11-02T20:15:00Z",
+      "thumbnail_url":"https://clips-media-assets2.twitch.tv/x-preview-480x272.jpg","duration":28.6}],"pagination":{}}
+    """);
+    AssertEqual("FunnySlug-abc", clip!.Id, "clip id");
+    AssertEqual("Clutch 1v4", clip.Title, "clip title");
+    AssertEqual(28.6, clip.DurationSeconds, "clip length");
+    AssertEqual("ProGamer", clip.BroadcasterName, "clip channel");
+    AssertEqual("ClipFan", clip.CreatorName, "who made the clip");
+    AssertEqual("1234", broadcasterId, "channel id for the own-channel check");
+    AssertTrue(ClipLookup.ParseFirst("{\"data\":[],\"pagination\":{}}").Clip is null, "a deleted clip gives no clip");
+    AssertTrue(ClipLookup.ParseFirst("{}").Clip is null, "an odd answer gives no clip");
 }
 
 // Streamer chat slash commands: parsing, durations

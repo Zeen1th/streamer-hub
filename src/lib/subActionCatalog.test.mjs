@@ -4,7 +4,7 @@ import { SUB_ACTIONS, SUB_ACTION_CATEGORIES, groupSubActions } from './subAction
 
 const ALL_STEP_TYPES = [
   'chat', 'counter', 'command', 'wait', 'moderation', 'comment', 'sound', 'tts', 'obs_text', 'obs_image',
-  'obs_clip', 'clip_create', 'duel', 'duel_streamer', 'poll', 'mic_mute', 'if', 'run_sequence', 'video_request',
+  'obs_clip', 'clip_create', 'duel', 'duel_streamer', 'poll', 'mic_mute', 'if', 'run_sequence', 'video_request', 'clip_request',
 ];
 
 test('every sub-action type can be added from the catalog, and ids are unique', () => {
@@ -27,7 +27,7 @@ test('an empty search shows every category in order; a search keeps only matches
   assert.equal(all.reduce((n, g) => n + g.items.length, 0), SUB_ACTIONS.length);
 
   const clips = groupSubActions('clip');
-  assert.deepEqual(clips.flatMap((g) => g.items.map((i) => i.id)).sort(), ['clip_create', 'obs_clip']);
+  assert.deepEqual(clips.flatMap((g) => g.items.map((i) => i.id)).sort(), ['clip_create', 'clip_request', 'obs_clip']);
   assert.deepEqual(groupSubActions('vip').flatMap((g) => g.items.map((i) => i.id)).includes('moderation'), true);
   // Ban and Clear chat are no longer offered as sub-actions
   assert.ok(!SUB_ACTIONS.some((a) => a.id === 'clear_chat' || a.options?.moderationAction === 'ban'));

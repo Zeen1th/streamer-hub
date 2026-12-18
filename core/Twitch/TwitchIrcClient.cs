@@ -1304,6 +1304,39 @@ public sealed class TwitchIrcClient : ITwitchClient
         }
     }
 
+    public async Task<(bool Ok, TwitchClipInfo? Clip, string? BroadcasterId, string? BroadcasterLogin, bool IsOwnChannel, string? Error)> GetClipByIdAsync(
+        string slug,
+        CancellationToken cancellationToken = default)
+    {
+        if (!ClipLookup.IsValidSlug(slug)) return (false, null, null, null, false, "BAD_CLIP");
+        try
+        {
+            using var response = await SendHelixWithRetryAsync(
+                () => new HttpRequestMessage(HttpMethod.Get, $"https://api.twitch.tv/helix/clips?id={Uri.EscapeDataString(slug)}"),
+                cancellationToken).ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode)
+                return (false, null, null, null, false, await ReadHelixErrorAsync(response).ConfigureAwait(false));
+
+            var (clip, broadcasterId) = ClipLookup.ParseFirst(await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false));
+            if (clip is null) return (false, null, null, null, false, "NOT_FOUND");
+
+            // The login is what the streamer types in the blocked list; display names can be in any script
+            string? login = null;
+            if (!string.IsNullOrWhiteSpace(broadcasterId))
+            {
+                var profile = await CheckUserProfileAsync(broadcasterId, cancellationToken).ConfigureAwait(false);
+                if (profile.Ok) login = profile.Login;
+            }
+            var (ownId, _) = await GetBroadcasterIdAsync(cancellationToken).ConfigureAwait(false);
+            var isOwn = !string.IsNullOrWhiteSpace(ownId) && string.Equals(ownId, broadcasterId, StringComparison.Ordinal);
+            return (true, clip, broadcasterId, login, isOwn, null);
+        }
+        catch (Exception ex)
+        {
+            return (false, null, null, null, false, ex.Message);
+        }
+    }
+
     public async Task<(bool Ok, bool Live, DateTimeOffset? StartedAt, string? Error)> GetStreamStatusAsync(CancellationToken cancellationToken = default)
     {
         var (broadcasterId, bErr) = await GetBroadcasterIdAsync(cancellationToken).ConfigureAwait(false);

@@ -716,6 +716,27 @@ public sealed record StopOverlayVideoPayload(string? RequestId = null);
 
 public sealed record VideoGetInfoPayload(string? VideoId = null);
 
+public sealed record ClipRequestLookupPayload(string? Slug = null);
+
+/// <summary>A viewer's requested Twitch clip for the clip request browser source. The host finds the playable file.</summary>
+public sealed record ShowClipRequestPayload(
+    string? RequestId = null,
+    string? ClipId = null,
+    string? Title = null,
+    string? Channel = null,
+    double DurationSeconds = 30,
+    double Volume = 0.8,
+    string? Position = "center",
+    string? Animation = "zoom",
+    int Size = 55,
+    string? Caption = null,
+    string? CaptionPlacement = null,
+    string? CaptionBackground = null,
+    string? CaptionColor = null,
+    int? CaptionOpacity = null,
+    string? ThumbnailUrl = null
+);
+
 /// <summary>Plays a clip from another channel on the image/clip browser source. The host picks the clip.</summary>
 public sealed record ShowOverlayClipPayload(
     string? Channel = null,

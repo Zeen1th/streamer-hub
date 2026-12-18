@@ -682,7 +682,7 @@ Owner report: the app sat in the tray, connected, but caught nothing (no command
 
 Token refresh for the streamer is now single-flight (`RefreshStreamerTokenAsync`), since Twitch refresh tokens work once. Verified against real Twitch with a throwaway harness (fake token: one refresh ask, backoff 1-2-4-8 s; anonymous chat on a quiet channel: watchdog ping answered at ~100 s, no false reconnect). Not verified: a real dropped network in the live app.
 
-## 6h. TikTok LIVE chat (built 2026-12-17 on branch `claude/exciting-wozniak-0158cf`, not released)
+## 6h. TikTok LIVE chat (built 2026-12-17, released in v0.4.36)
 
 The streamer's TikTok LIVE chat is merged with Twitch chat in the chat overlay and the streamer chat dock, with a
 small Twitch / TikTok icon per line. Read-only: TikTok lines never reach commands, counters, auto-replies, AI,
@@ -751,3 +751,15 @@ Shipped in order: If/Else + nested display, duel protected viewers (per-viewer r
 - Ctrl+Z covers commands only (not Alert Studio, overlay design, or counters' live counts).
 - The slash command list is fixed (no /announce, /slow, /followers, /me). Timer triggers only run while the app is connected to Twitch.
 - The emote picker lists 7TV/BTTV/FFZ only (not Twitch's own emotes).
+
+## 6i. Twitch clip requests (built 2026-12-17, released in v0.4.36)
+
+Viewers send a Twitch clip link; it plays on stream in a queue. Separate from YouTube video requests on purpose: own command type, queue, browser source.
+- **Command**: "Clip Requests" in Create New Command makes a sequence with chat trigger `!clipreq` and one `clip_request` step (`sequenceStore.addClipRequestCommand`). Who can use it, extra commands and a channel points reward come from the normal trigger UI. Settings live in `step.clipRequest` (`ClipRequestConfig`); the host keeps it through `[JsonExtensionData]`.
+- **Logic** (pure, tested): `src/lib/twitchClipLink.ts` (clips.twitch.tv, twitch.tv/<ch>/clip/<slug>, m.twitch.tv, embed links) and `src/lib/clipRequestQueue.ts` (cooldown per viewer + global, mods/streamer skip cooldowns, max queue, per-viewer cap, max length, own channel only, blocked channels, duplicates, reorder, pause = clip on screen goes back to the front, restore after restart, reply placeholders `{username} {title} {position} {channel} {seconds} {max}`).
+- **Store**: `src/store/clipRequestStore.ts`; queue saved in localStorage `streamer-hub-clip-requests-v1`. It does not auto-play on start: press Play.
+- **Host**: `clip-request/lookup` (Helix `GET /clips?id=`, `core/Twitch/ClipLookup.cs`, `ITwitchClient.GetClipByIdAsync`, own-channel by broadcaster id, login via users lookup), `clip-request/show` (best file via `ClipVideoResolver`, then thumbnail mp4, then embed), `clip-request/stop`; event `overlay/clip-request-ended`.
+- **Overlay**: `/clip-request-overlay.html` (ws target `clip-request-overlay`), reuses `ClipOverlayScene` and the caption look. `?preview=1&video=<mp4>` shows one clip without the app.
+- **UI**: `ClipRequestEditor.tsx`, `ClipRequestQueuePanel.tsx` (also Home widget `clipreqs`), skip command default `!skipclip` with the `clipSkip` rules.
+- **Verified**: unit tests (23 new), C# Task4 overlay routing + parser tests, mock browser run in English and Arabic (picker, editor, queue add/refuse/reorder/pause, reload keeps queue). Overlay preview page played a sample video with the caption in English and Arabic (RTL, joined letters), and played a real public clip (twitch / CrispyJollyGullHassaanChop-nPlLKGxGRcBj37e4, 720p mp4 signed through the same anonymous GQL call `ClipVideoResolver` uses) with sound. Layout stays LTR like the other widgets and editors; prose hints use `dir="auto"` so Arabic sentences align and punctuate right.
+- **Not verified**: the Helix `GET /clips` lookup (needs the streamer's token), the full app path (chat -> host -> websocket -> overlay) and real OBS playback. The sequence inspector still shows the sequence-level Cooldown slider; keep it at 0 (the step has its own cooldowns).

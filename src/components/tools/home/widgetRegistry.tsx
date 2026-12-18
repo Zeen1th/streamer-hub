@@ -1,5 +1,5 @@
 import type { ComponentType, ReactNode } from 'react';
-import { Activity, Bot, Key, ListChecks, MonitorPlay, Radio, Sparkles, Tally5, Trophy, Tv, Zap, Clock } from 'lucide-react';
+import { Activity, Bot, Key, ListChecks, ListVideo, MonitorPlay, Radio, Sparkles, Tally5, Trophy, Tv, Zap, Clock } from 'lucide-react';
 import type { WidgetId } from '../../../lib/homeLayout';
 import type { WidgetProps } from './WidgetCard';
 import type { HomeTextKey } from './homeText';
@@ -15,6 +15,7 @@ import { QuickRunWidget } from './widgets/QuickRunWidget';
 import { ReplyWidget } from './widgets/ReplyWidget';
 import { TitleWidget } from './widgets/TitleWidget';
 import { VideoRequestsWidget } from './widgets/VideoRequestsWidget';
+import { ClipRequestsWidget } from './widgets/ClipRequestsWidget';
 
 interface WidgetEntry {
   component: ComponentType<WidgetProps>;
@@ -36,4 +37,5 @@ export const WIDGET_REGISTRY: Record<WidgetId, WidgetEntry> = {
   quickrun: { component: QuickRunWidget, icon: <Zap size={16} className="text-yellow-300" />, name: 'w.quickrun', desc: 'w.quickrun.desc' },
   checklist: { component: ChecklistWidget, icon: <ListChecks size={16} className="text-emerald-300" />, name: 'w.checklist', desc: 'w.checklist.desc' },
   videos: { component: VideoRequestsWidget, icon: <MonitorPlay size={16} className="text-red-300" />, name: 'w.videos', desc: 'w.videos.desc' },
+  clipreqs: { component: ClipRequestsWidget, icon: <ListVideo size={16} className="text-fuchsia-300" />, name: 'w.clipreqs', desc: 'w.clipreqs.desc' },
 };

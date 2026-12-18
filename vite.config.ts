@@ -22,6 +22,7 @@ export default defineConfig({
         voteOverlay: 'src/vote-overlay.html',
         imageOverlay: 'src/image-overlay.html',
         clipOverlay: 'src/clip-overlay.html',
+        clipRequestOverlay: 'src/clip-request-overlay.html',
       },
     },
   },

@@ -154,6 +154,14 @@ export const SUB_ACTIONS: SubActionEntry[] = [
     keywords: 'youtube video request queue song media link approve',
   },
   {
+    id: 'clip_request',
+    type: 'clip_request',
+    category: 'screen',
+    en: { label: 'Clip request (Twitch)', desc: 'Viewers send a Twitch clip link; it joins a queue and plays on its own browser source' },
+    ar: { label: 'طلب كليب (تويتش)', desc: 'يرسل المشاهدون رابط كليب من تويتش، فيدخل قائمة الانتظار ويُعرض على مصدر متصفح خاص به' },
+    keywords: 'twitch clip request queue link viewer play كليب',
+  },
+  {
     id: 'obs_text',
     type: 'obs_text',
     category: 'screen',
