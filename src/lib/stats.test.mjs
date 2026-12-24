@@ -19,6 +19,8 @@ import {
   parseStatsSnapshot,
   pickStatsToKeep,
   mergeUsers,
+  linkUserId,
+  fillUserIds,
   sessionForLiveStream,
 } from './stats.ts';
 
@@ -32,6 +34,70 @@ test('bumpUser creates and accumulates a viewer, keyed by lowercase login', () =
   assert.equal(users.alice.name, 'ALICE');
   assert.equal(users.alice.lastSeen, 200);
   assert.equal(bumpUser(users, '  ', 'x', { messages: 1 }, 1), null);
+});
+
+test('a viewer who changes their name keeps their scores', () => {
+  const users = {};
+  bumpUser(users, 'oldname', 'OldName', { messages: 40, duelWins: 3, firsts: 2 }, 100, '7');
+  bumpUser(users, 'NewName', 'NewName', { messages: 1 }, 200, '7');
+  assert.deepEqual(Object.keys(users), ['newname']);
+  assert.deepEqual([users.newname.login, users.newname.name, users.newname.messages, users.newname.duelWins, users.newname.firsts], ['newname', 'NewName', 41, 3, 2]);
+  assert.equal(linkUserId(users, '7', 'newname'), null, 'nothing to move twice');
+});
+
+test('scores already split between the old and the new name are put together', () => {
+  const users = {};
+  bumpUser(users, 'oldname', 'Old', { messages: 40 }, 100, '7');
+  bumpUser(users, 'newname', 'New', { messages: 5, gifts: 1 }, 200);
+  assert.equal(linkUserId(users, '7', 'newname', 'New'), 'oldname');
+  assert.deepEqual(Object.keys(users), ['newname']);
+  assert.equal(users.newname.messages, 45);
+  assert.equal(users.newname.gifts, 1);
+});
+
+test('someone who takes over a freed name does not get the scores of its last owner', () => {
+  const users = {};
+  bumpUser(users, 'cool', 'Cool', { messages: 90 }, 100, '1');
+  bumpUser(users, 'cool', 'Cool', { messages: 1 }, 200, '2');
+  assert.equal(users.cool.messages, 1);
+  assert.equal(topUsers(users, 'messages', 5)[0].value, 90, 'the last owner stays on the board');
+  bumpUser(users, 'cooler', 'Cooler', { messages: 1 }, 300, '1');
+  assert.equal(users.cooler.messages, 91);
+  assert.deepEqual(Object.keys(users).sort(), ['cool', 'cooler']);
+});
+
+test('two viewers who swap names keep their own scores', () => {
+  const users = {};
+  bumpUser(users, 'a', 'A', { messages: 10 }, 1, '1');
+  bumpUser(users, 'b', 'B', { messages: 20 }, 1, '2');
+  bumpUser(users, 'b', 'B', { messages: 1 }, 2, '1');
+  bumpUser(users, 'a', 'A', { messages: 1 }, 3, '2');
+  assert.equal(users.b.messages, 11);
+  assert.equal(users.a.messages, 21);
+  assert.equal(Object.keys(users).length, 2);
+});
+
+test('scores saved before ids were kept get one from the remembered chatters', () => {
+  const users = {};
+  bumpUser(users, 'amy', 'Amy', { messages: 10 }, 1);
+  bumpUser(users, 'bob', 'Bob', { messages: 3 }, 1);
+  fillUserIds(users, [{ userId: '9', login: 'amy', lastSeen: 1 }, { userId: '5', login: 'amy', lastSeen: 50 }, { userId: '', login: 'bob' }]);
+  assert.equal(users.amy.userId, '5');
+  assert.equal(users.bob.userId, undefined);
+  bumpUser(users, 'amy_new', 'Amy_New', { messages: 1 }, 2, '5');
+  assert.equal(users.amy_new.messages, 11);
+  bumpUser(users, 'bob', 'Bob', { messages: 1 }, 2);
+  assert.equal(users.bob.messages, 4, 'no id: counted by name as before');
+});
+
+test('merging a backup follows name changes too', () => {
+  const base = {};
+  bumpUser(base, 'old', 'Old', { messages: 50 }, 1, '7');
+  const extra = {};
+  bumpUser(extra, 'new', 'New', { messages: 2 }, 5, '7');
+  mergeUsers(base, extra);
+  assert.deepEqual(Object.keys(base), ['new']);
+  assert.equal(base.new.messages, 52);
 });
 
 test('topUsers ranks by metric, hides zero scores and ignored accounts, breaks ties by recency', () => {

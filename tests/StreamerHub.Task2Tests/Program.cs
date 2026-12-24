@@ -34,7 +34,19 @@ await RunAsync("tiktok_decodes_follow_like_join_and_end", TikTokTests.DecodesFol
 await RunAsync("tiktok_reads_push_frame_and_gzipped_fetch_result", TikTokTests.ReadsPushFrameAndGzippedFetchResult);
 await RunAsync("tiktok_maps_chat_line_for_the_overlay", TikTokTests.MapsChatLineForTheOverlay);
 await RunAsync("tiktok_parses_username_room_and_cookies", TikTokTests.ParsesUsernameRoomAndCookies);
-await RunAsync("test_windows_mic", TestWindowsMicAsync);
+await RunAsync("obs_connects_when_obs_opens_later", ObsClientTests.ConnectsWhenObsOpensLater);
+await RunAsync("obs_reconnects_after_restart_and_stops_when_turned_off", ObsClientTests.ReconnectsAfterObsRestartsAndStopsWhenTurnedOff);
+await RunAsync("obs_wrong_password_is_named_and_local_config_fixes_it", ObsClientTests.WrongPasswordIsNamedAndLocalConfigFixesIt);
+await RunAsync("obs_reports_stream_start_stop_and_state_on_connect", ObsClientTests.ReportsStreamStartStopAndStateOnConnect);
+await RunAsync("eventsub_reads_the_type_twitch_sends", ObsClientTests.EventSubReadsTheTypeTwitchSends);
+await RunAsync("mute_leaves_a_source_the_streamer_muted_alone", ObsClientTests.MuteLeavesASourceTheStreamerMutedAlone);
+await RunAsync("mute_ends_after_the_timer_and_overlaps_run_to_the_later_end", ObsClientTests.MuteEndsAfterTheTimerAndOverlapsRunToTheLaterEnd);
+await RunAsync("mute_ends_when_the_streamer_takes_over", ObsClientTests.MuteEndsWhenTheStreamerTakesOver);
+await RunAsync("mute_is_undone_after_obs_comes_back_and_when_the_app_closes", ObsClientTests.MuteIsUndoneAfterObsComesBackAndWhenTheAppCloses);
+await RunAsync("windows_mics_muted_by_the_streamer_stay_muted", ObsClientTests.WindowsMicsMutedByTheStreamerStayMuted);
+await RunAsync("real_mic_state_can_be_read", ObsClientTests.RealMicStateCanBeRead);
+await RunAsync("only_a_microphone_falls_back_to_the_windows_one", ObsClientTests.OnlyAMicrophoneFallsBackToTheWindowsOne);
+await RunAsync("mute_of_a_missing_source_fails_and_says_so", ObsClientTests.MuteOfAMissingSourceFailsAndSaysSo);
 await RunAsync("test_edge_tts_william", TestEdgeTtsWilliamAsync);
 await RunAsync("test_obs_autodetect_local_config", TestObsAutoDetectLocalConfigAsync);
 
@@ -42,13 +54,6 @@ Task TestObsAutoDetectLocalConfigAsync()
 {
     var res = StreamerHub.Core.Obs.ObsWebSocketClient.TryAutoDetectLocalConfig();
     Console.WriteLine($"[OBS AUTO-DETECT] Found={res.Found}, Host={res.Host}, Port={res.Port}, Auth={res.AuthRequired}, PasswordLength={res.Password.Length}");
-    return Task.CompletedTask;
-}
-
-Task TestWindowsMicAsync()
-{
-    using var mic = new StreamerHub.Core.Audio.WindowsMicController();
-    mic.SetMicrophoneMute(false);
     return Task.CompletedTask;
 }
 

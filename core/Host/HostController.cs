@@ -341,6 +341,8 @@ public sealed partial class HostController : IDisposable
     }
     private readonly TwitchEventSubClient _eventSub = new();
     private readonly WindowsMicController _micController = new();
+    private static object MuteReply(MuteResult result, bool fallback = false) =>
+        new { ok = result != MuteResult.Failed, alreadyMuted = result == MuteResult.AlreadyMuted, fallback };
     private readonly SoundEffectPlayer _soundPlayer = new();
     private readonly WindowsTtsService _ttsService;
     private readonly Dictionary<string, DateTime> _seenRedemptions = new(StringComparer.Ordinal);
@@ -755,8 +757,7 @@ public sealed partial class HostController : IDisposable
         {
             var request = Json.Deserialize<AudioMuteMicPayload>(payload ?? default);
             var duration = request?.DurationSeconds ?? 5;
-            var success = await _micController.MuteForDurationAsync(duration, ct).ConfigureAwait(false);
-            return new { ok = success };
+            return MuteReply(await _micController.MuteForDurationAsync(duration).ConfigureAwait(false));
         });
         _dispatcher.Register(Channels.ObsWebsocketGetStatus, (_, _) =>
         {
@@ -769,7 +770,10 @@ public sealed partial class HostController : IDisposable
                 hasPassword = _obsWs.HasPassword,
                 password = _obsWs.Password,
                 autoConnect = obsSettings.AutoConnect,
-                error = _obsWs.LastError
+                waiting = _obsWs.AutoConnect && !_obsWs.IsConnected,
+                error = _obsWs.LastError,
+                failure = ObsFailureName(_obsWs.LastFailure),
+                stream = ObsStreamPayload(_obsWs.Stream)
             });
         });
         _dispatcher.Register(Channels.ObsWebsocketConnect, async (payload, ct) =>
@@ -778,7 +782,7 @@ public sealed partial class HostController : IDisposable
             var host = !string.IsNullOrWhiteSpace(req?.Host) ? req.Host.Trim() : _obsWs.Host;
             var port = req?.Port is > 0 ? req.Port.Value : _obsWs.Port;
             var password = req?.Password ?? _obsWs.Password;
-            var autoConnect = req?.AutoConnect ?? true;
+            var autoConnect = req?.AutoConnect ?? _settings.GetObsSettings().AutoConnect;
 
             _obsWs.Configure(host, port, password);
             _settings.SaveObsSettings(new ObsSettings
@@ -790,13 +794,23 @@ public sealed partial class HostController : IDisposable
             });
 
             var connected = await _obsWs.ConnectAsync(ct).ConfigureAwait(false);
-            return new { ok = connected, error = _obsWs.LastError };
+            // Read before the retry loop starts, which may already be on its next attempt
+            var error = _obsWs.LastError;
+            _obsWs.SetAutoConnect(autoConnect);
+            return new { ok = connected, error };
         });
-        _dispatcher.Register(Channels.ObsWebsocketDisconnect, (_, _) =>
+        _dispatcher.Register(Channels.ObsWebsocketDisconnect, async (_, _) =>
         {
+            await _obsWs.ReleaseMutesAsync().ConfigureAwait(false);
+            // Until the next Connect or app start; the "connect automatically" setting is the streamer's to change
             _obsWs.Disconnect();
-            var obsSettings = _settings.GetObsSettings();
-            _settings.SaveObsSettings(obsSettings with { AutoConnect = false });
+            return new { ok = true };
+        });
+        _dispatcher.Register(Channels.ObsWebsocketSetAutoConnect, (payload, _) =>
+        {
+            var enabled = Json.Deserialize<ObsAutoConnectPayload>(payload ?? default)?.Enabled ?? true;
+            _settings.SaveObsSettings(_settings.GetObsSettings() with { AutoConnect = enabled });
+            _obsWs.SetAutoConnect(enabled);
             return Task.FromResult<object?>(new { ok = true });
         });
         _dispatcher.Register(Channels.ObsWebsocketAutoDetect, (_, _) =>
@@ -830,8 +844,7 @@ public sealed partial class HostController : IDisposable
             }
             if (string.IsNullOrWhiteSpace(req.SourceName))
             {
-                var winSuccess = await _micController.MuteForDurationAsync(req.DurationSeconds, ct).ConfigureAwait(false);
-                return new { ok = winSuccess, fallback = true };
+                return MuteReply(await _micController.MuteForDurationAsync(req.DurationSeconds).ConfigureAwait(false), fallback: true);
             }
             if (!_obsWs.IsConnected)
             {
@@ -839,14 +852,16 @@ public sealed partial class HostController : IDisposable
             }
             if (_obsWs.IsConnected)
             {
-                var success = await _obsWs.MuteInputForDurationAsync(req.SourceName, req.DurationSeconds, ct).ConfigureAwait(false);
-                if (success)
-                {
-                    return new { ok = true };
-                }
+                var result = await _obsWs.MuteInputForDurationAsync(req.SourceName, req.DurationSeconds).ConfigureAwait(false);
+                if (result != MuteResult.Failed) return MuteReply(result);
             }
-            var fallbackSuccess = await _micController.MuteForDurationAsync(req.DurationSeconds, ct).ConfigureAwait(false);
-            return new { ok = fallbackSuccess, fallback = true };
+            // Only a microphone has a stand-in. Muting the streamer because their friends' source was not found would hit the wrong person
+            if (!req.StreamerMic && !WindowsMicController.LooksLikeMicrophone(req.SourceName))
+            {
+                Log("obs-error", $"[OBS] '{req.SourceName}' was not muted: {(_obsWs.IsConnected ? "OBS has no source with this name" : "OBS is not connected")}.");
+                return new { ok = false, error = _obsWs.IsConnected ? "SOURCE_NOT_FOUND" : "OBS_NOT_CONNECTED" };
+            }
+            return MuteReply(await _micController.MuteForDurationAsync(req.DurationSeconds).ConfigureAwait(false), fallback: true);
         });
         _dispatcher.Register(Channels.AudioSpeakTts, async (payload, ct) =>
         {
@@ -2660,8 +2675,7 @@ public sealed partial class HostController : IDisposable
                 {
                     Host = detected.Host,
                     Port = detected.Port,
-                    Password = detected.Password,
-                    AutoConnect = true
+                    Password = detected.Password
                 };
                 _settings.SaveObsSettings(obsInit);
                 Log("system", $"[OBS] Auto-detected local OBS Studio WebSocket settings on port {detected.Port}");
@@ -2673,14 +2687,25 @@ public sealed partial class HostController : IDisposable
         {
             PostEvent(Events.ObsWebsocketStatusChanged, new { connected });
         };
-        _obsWs.LogMessage += msg => Log("system", msg);
-        if (obsInit.AutoConnect)
+        _obsWs.StreamChanged += state =>
         {
-            _ = Task.Run(async () =>
-            {
-                try { await _obsWs.ConnectAsync().ConfigureAwait(false); } catch { }
-            });
-        }
+            PostEvent(Events.ObsStreamChanged, ObsStreamPayload(state));
+            if (state.Live is { } live && (live ? state.Fresh : _obsWasLive)) Log("system", live ? "[OBS] Stream started" : "[OBS] Stream ended");
+            _obsWasLive = state.Live == true;
+        };
+        _obsWs.LocalConfigAdopted += found =>
+        {
+            _settings.SaveObsSettings(_settings.GetObsSettings() with { Host = found.Host, Port = found.Port, Password = found.Password });
+            Log("system", $"[OBS] Using the port and password OBS has now (port {found.Port})");
+        };
+        _obsWs.LogMessage += msg => Log("system", msg);
+        // Keeps trying, so it does not matter whether OBS or the app was opened first
+        _obsWs.SetAutoConnect(obsInit.AutoConnect);
+        _eventSub.StreamLiveChanged += live =>
+        {
+            PostEvent(Events.TwitchStreamLive, live);
+            Log("system", live.Live ? "Twitch says the channel is live" : "Twitch says the channel is offline");
+        };
         _eventSub.ChannelTitleUpdated += updatedTitle =>
         {
             if (string.IsNullOrWhiteSpace(updatedTitle)) return;
@@ -2758,9 +2783,22 @@ public sealed partial class HostController : IDisposable
         }
     }
 
+    private volatile bool _obsWasLive;
+
+    private static object ObsStreamPayload(ObsStreamState state) => new { live = state.Live, startedAt = state.StartedAt?.ToUnixTimeMilliseconds(), fresh = state.Fresh };
+
+    private static string? ObsFailureName(ObsConnectFailure failure) => failure switch
+    {
+        ObsConnectFailure.WrongPassword => "wrong_password",
+        ObsConnectFailure.ServerDisabled => "server_disabled",
+        ObsConnectFailure.Unreachable => "unreachable",
+        _ => null,
+    };
+
     private void HandleRaid(TwitchRaidEvent raid)
     {
-        var key = $"{raid.FromUserId}:{raid.FromUserLogin}:{raid.Viewers}".ToLowerInvariant();
+        // Chat and EventSub both announce a raid, and their viewer counts can differ a little
+        var key = (string.IsNullOrWhiteSpace(raid.FromUserLogin) ? raid.FromUserId : raid.FromUserLogin).ToLowerInvariant();
         var now = DateTime.UtcNow;
         lock (_seenRaidsLock)
         {

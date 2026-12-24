@@ -72,7 +72,6 @@ import { useVideoRequestStore } from './videoRequestStore';
 import { useClipRequestStore } from './clipRequestStore';
 import {
   DEFAULT_CLIP_REQUEST_CAPTION,
-  DEFAULT_CLIP_REQUEST_COMMAND,
   DEFAULT_CLIP_REQUEST_MESSAGES,
   clipRequestSettings,
   clipRequestSteps,
@@ -100,14 +99,14 @@ interface SequenceState {
   fetchAvailableRewards(): Promise<void>;
   fetchObsAudioSources(): Promise<void>;
   fetchObsStatus(): Promise<void>;
-  connectObs(options?: { host?: string; port?: number; password?: string }): Promise<{ ok: boolean; error?: string }>;
+  connectObs(options?: { host?: string; port?: number; password?: string; autoConnect?: boolean }): Promise<{ ok: boolean; error?: string }>;
+  /** Saves "connect automatically" and starts or stops trying right away. */
+  setObsAutoConnect(enabled: boolean): Promise<void>;
   disconnectObs(): Promise<void>;
   autoDetectObs(): Promise<ObsAutoDetectResult>;
   setObsConnected(connected: boolean): void;
   add(name?: string, options?: Partial<CommandSequence>): string;
   addSmartModTimeoutPreset(): string;
-  /** A new "Clip request" command: chat trigger !clipreq and one Clip request step. */
-  addClipRequestCommand(name: string): string;
   addRaidShoutoutPreset(): string;
   addTimeoutDuelPreset(): string;
   update(id: string, patch: Partial<CommandSequence>): void;
@@ -513,6 +512,15 @@ let timersOfflineSince: number | null = null;
 const runningSequenceIds = new Set<string>();
 let chatLineCounter = 0;
 
+/** The host checks first: what the streamer muted themselves is left alone, now and when the time is up. */
+async function muteForAWhile(sourceName: string | undefined, durationSeconds: number, streamerMic = false): Promise<boolean> {
+  const res = await rpc.invoke(Channels.ObsMuteSource, { sourceName, durationSeconds, streamerMic });
+  if (res?.alreadyMuted) {
+    useLogStore.getState().addLocal({ kind: 'system', message: `${sourceName ? `"${sourceName}"` : 'The microphone'} was already muted, so it was left alone and stays muted.` });
+  }
+  return Boolean(res?.ok);
+}
+
 export const useSequenceStore = create<SequenceState>((set, get) => ({
   sequences: [],
   lastTriggeredAt: {},
@@ -630,6 +638,15 @@ export const useSequenceStore = create<SequenceState>((set, get) => ({
     }
   },
 
+  setObsAutoConnect: async (enabled) => {
+    try {
+      await rpc.invoke(Channels.ObsWebsocketSetAutoConnect, { enabled });
+    } catch {
+      // the status below shows what is really saved
+    }
+    await get().fetchObsStatus();
+  },
+
   autoDetectObs: async () => {
     try {
       return await rpc.invoke(Channels.ObsWebsocketAutoDetect);
@@ -661,17 +678,6 @@ export const useSequenceStore = create<SequenceState>((set, get) => ({
     set((state) => ({ sequences: [...state.sequences, newSequence] }));
     persist(newSequence);
     return id;
-  },
-
-  addClipRequestCommand: (name) => {
-    // Cooldowns live on the step (per viewer and for everyone), so the command itself has none
-    return get().add(name, {
-      triggerType: 'chat',
-      chatTrigger: DEFAULT_CLIP_REQUEST_COMMAND,
-      cooldownSeconds: 0,
-      triggers: [defaultTriggerForType('twitch_chat', { chatCommand: DEFAULT_CLIP_REQUEST_COMMAND, matchMode: 'startsWith', chatPermission: 'everyone' })],
-      steps: [defaultStepForType('clip_request')],
-    });
   },
 
   addSmartModTimeoutPreset: () => {
@@ -1174,7 +1180,7 @@ export const useSequenceStore = create<SequenceState>((set, get) => ({
             // A test run is not a real viewer: show what the count would be but keep it off the leaderboard.
             const count = ctx.source === 'test'
               ? (stats.allTime[userKey(login)]?.clips ?? 0) + 1
-              : stats.recordClip({ login, name: ctx.username, url: res.url ?? '' });
+              : stats.recordClip({ login, userId: ctx.userId, name: ctx.username, url: res.url ?? '' });
             return { ok: true, url: res.url ?? '', count };
           } catch (err) {
             return { ok: false, error: err instanceof Error ? err.message : 'RPC_FAILED' };
@@ -1303,11 +1309,7 @@ export const useSequenceStore = create<SequenceState>((set, get) => ({
                 });
               },
               muteStreamerSource: async (sourceName, duration) => {
-                const res = await rpc.invoke(Channels.ObsMuteSource, {
-                  sourceName: sourceName || step.duelBroadcasterMuteSource || undefined,
-                  durationSeconds: duration,
-                });
-                return Boolean(res?.ok);
+                return muteForAWhile(sourceName || step.duelBroadcasterMuteSource || undefined, duration, true);
               },
               generateTrivia: async (payload) => {
                 return await rpc.invoke(Channels.AiGenerateTrivia, payload);
@@ -1353,11 +1355,7 @@ export const useSequenceStore = create<SequenceState>((set, get) => ({
           return false;
         },
         muteMic: async (durationSeconds, sourceName) => {
-          const res = await rpc.invoke(Channels.ObsMuteSource, {
-            sourceName: sourceName || undefined,
-            durationSeconds,
-          });
-          return Boolean(res?.ok);
+          return muteForAWhile(sourceName || undefined, durationSeconds);
         },
         onStepStart: (index) => {
           set({ activeRunningStepIndex: index });
@@ -1585,6 +1583,8 @@ export const useSequenceStore = create<SequenceState>((set, get) => ({
           source: 'chat',
           userInput,
           isMod: message.isMod || !!message.isLeadMod,
+          isVip: message.isVip,
+          isSubscriber: message.isSubscriber,
           isBroadcaster: message.isBroadcaster,
         });
       }

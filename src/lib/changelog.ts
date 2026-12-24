@@ -19,6 +19,37 @@ export interface ChangelogEntry {
 /** Newest first. */
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '0.4.37',
+    en: {
+      added: [
+        'Clip Requests: choose who may request (subscribers, VIPs, mods). Add it as a step inside a sequence; commands you already made keep working.',
+        'Viewers who change their Twitch name keep their scores and leaderboard spot.',
+        'Every kind of event in the Live Feed has its own icon.',
+      ],
+      fixed: [
+        'First chatter and its pinned message are right: the app knows you are live the moment OBS starts streaming.',
+        'Mutes check first: a source or mic you muted yourself stays muted after the timer. If a picked source is missing, your own mic is no longer muted instead.',
+        'OBS connects on its own whichever you open first, and reconnects after OBS restarts.',
+        'With two chat overlays, editing one no longer changes the other. The overlay settings no longer overlap in small windows.',
+        'Follow triggers did not run. They do now, so check any command that starts on a follow.',
+      ],
+    },
+    ar: {
+      added: [
+        'طلبات الكليبات: اختر من يحق له الطلب (المشتركون، VIP، المشرفون). أضفها كخطوة داخل سلسلة، والأوامر التي أنشأتها من قبل تعمل كما هي.',
+        'من يغيّر اسمه في تويتش يحتفظ بنقاطه ومكانه في لوحة المتصدرين.',
+        'لكل نوع من الأحداث المباشرة أيقونة خاصة به.',
+      ],
+      fixed: [
+        'أول متحدث وتثبيت رسالته صارا صحيحين: يعرف التطبيق أنك على الهواء لحظة بدء البث من OBS.',
+        'الكتم يتحقق أولاً: المصدر أو المايك الذي كتمته بنفسك يبقى مكتوماً بعد انتهاء الوقت. وإذا لم يوجد المصدر المختار فلن يُكتم مايكك بدلاً منه.',
+        'يتصل OBS تلقائياً أياً كان الذي تفتحه أولاً، ويعود الاتصال بعد إعادة تشغيل OBS.',
+        'عند استخدام واجهتي شات، تعديل واحدة لم يعد يغيّر الأخرى. ولم تعد إعدادات الواجهة تتداخل في النوافذ الصغيرة.',
+        'الأوامر التي تبدأ عند المتابعة لم تكن تعمل، وهي تعمل الآن، فراجع أي أمر لديك يبدأ عند المتابعة.',
+      ],
+    },
+  },
+  {
     version: '0.4.36',
     en: {
       added: [

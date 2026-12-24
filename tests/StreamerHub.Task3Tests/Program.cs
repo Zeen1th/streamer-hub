@@ -14,6 +14,7 @@ await RunAsync("websocket_connect_receives_current_state", WebSocketConnectRecei
 await RunAsync("broadcasts_chat_settings_and_connection_changes", BroadcastsChatSettingsAndConnectionChangesAsync);
 await RunAsync("reconnect_gets_state_without_replaying_messages", ReconnectGetsStateWithoutReplayingMessagesAsync);
 await RunAsync("duplicate_chat_message_ids_are_suppressed", DuplicateChatMessageIdsAreSuppressedAsync);
+await RunAsync("overlay_preview_and_settings_stay_on_their_own_overlay", OverlayPreviewAndSettingsStayOnTheirOwnOverlayAsync);
 await RunAsync("server_stops_accepting_requests", ServerStopsAcceptingRequestsAsync);
 await RunAsync("overlay_bootstrap_installs_offline_recovery", OverlayBootstrapInstallsOfflineRecoveryAsync);
 await RunAsync("static_routes_only_serve_overlay_manifest_assets", StaticRoutesOnlyServeOverlayManifestAssetsAsync);
@@ -72,6 +73,34 @@ async Task WebSocketConnectReceivesCurrentStateAsync()
     using var platforms = JsonDocument.Parse(await ReceiveAsync(socket));
     AssertEqual("platforms", KindDocument(platforms), "platforms bootstrap");
     AssertFalse(platforms.RootElement.GetProperty("payload").GetProperty("tiktok").GetBoolean(), "TikTok is off until it connects");
+}
+
+async Task OverlayPreviewAndSettingsStayOnTheirOwnOverlayAsync()
+{
+    await using var fixture = await ServerFixture.StartAsync();
+    ChatOverlaySettings Look(int max) => JsonSerializer.Deserialize<ChatOverlaySettings>("{ \"version\": 2, \"flow\": { \"maxMessages\": " + max + " } }", Json.Options)!;
+    fixture.Server.RegisterOverlays(new[]
+    {
+        new ChatOverlayInstance { Id = "default", Name = "Main", IsMain = true, Settings = Look(3) },
+        new ChatOverlayInstance { Id = "second", Name = "Second", Settings = Look(7) },
+    });
+    using var main = await fixture.ConnectAsync();
+    await DrainBootstrapAsync(main);
+
+    // Editing and previewing the second overlay reaches nobody on the main one
+    await fixture.Server.UpdateOverlaySettingsAsync("second", Look(8));
+    await fixture.Server.SetOverlayPreviewAsync("second", true, Array.Empty<ChatMessage>());
+    // Main: the next thing it hears is its own change
+    await fixture.Server.UpdateOverlaySettingsAsync("default", Look(4));
+    using var heard = JsonDocument.Parse(await ReceiveAsync(main));
+    AssertEqual("settings", KindDocument(heard), "main hears only its own change");
+    AssertEqual(4, heard.RootElement.GetProperty("payload").GetProperty("flow").GetProperty("maxMessages").GetInt32(), "main's own value");
+
+    // A main page that reconnects while the second is in preview starts normally, without sample messages
+    using var again = await fixture.ConnectAsync();
+    await DrainBootstrapAsync(again);
+    await fixture.Server.UpdateOverlaySettingsAsync("default", Look(5));
+    AssertEqual("settings", Kind(await ReceiveAsync(again)), "no preview leaks into the main overlay");
 }
 
 async Task BroadcastsChatSettingsAndConnectionChangesAsync()

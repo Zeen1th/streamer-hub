@@ -6,6 +6,9 @@ import {
   duelGameManager,
 } from './duelGameManager.ts';
 
+// The duels here use a 99% or 1% chance to mean "certain"; a real roll still goes the other way once in a hundred
+Math.random = () => 0.5;
+
 test('normalizeAnswer correctly normalizes Arabic and English text', () => {
   // English normalization
   assert.equal(normalizeAnswer('Kratos!'), 'kratos');

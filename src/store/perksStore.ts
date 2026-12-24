@@ -2,6 +2,8 @@ import { create } from 'zustand';
 import { rpc } from '../rpc';
 import { Channels } from '../rpc/contracts';
 import type { ChatMessage } from '../rpc/contracts';
+import { earliestSince, pushCandidate, type FirstCandidate, type StreamClock } from '../lib/firstChatter';
+import { sameStream, type LiveState } from '../lib/liveTracker';
 import { isIgnoredUser } from '../lib/stats';
 import {
   dropTimedVip,
@@ -10,9 +12,11 @@ import {
   firstChatterFrom,
   grantTimedVip,
   isFirstChatterShielded,
+  loginKey,
   normalizePerks,
   noteLiveStream,
   pickNewerPerks,
+  renameInPerks,
   type FirstChatterSettings,
   type PerksState,
 } from '../lib/streamPerks';
@@ -55,13 +59,17 @@ const log = (kind: 'trigger' | 'system' | 'obs-error', message: string) => useLo
 
 interface PerksStoreState {
   perks: PerksState;
-  /** Start time of the stream on now; null when offline or not known. */
+  /** Start time of the stream on now (OBS or Twitch); null when offline or not known. */
   liveStream: number | null;
-  /** Whether the live status has been seen at least once (expiry waits for it). */
+  /** The same by Twitch only: what timed VIPs are counted by. */
+  twitchStream: number | null;
+  /** Whether Twitch's live status has been seen at least once (expiry waits for it). */
   statusKnown: boolean;
   loadFromHost(): Promise<void>;
   setSettings(patch: Partial<FirstChatterSettings>): void;
-  /** streamStatus.ts: the latest answer from Twitch. */
+  /** streamStatus.ts: is the channel live, by OBS or Twitch. Decides the first chatter. */
+  onLiveState(state: LiveState): void;
+  /** streamStatus.ts: the latest answer from Twitch. Counts timed VIPs. */
   onStreamStatus(live: boolean, startedAt?: number): void;
   /** Twitch connection lost: the live status is unknown again. */
   onStatusUnknown(): void;
@@ -69,11 +77,26 @@ interface PerksStoreState {
   isShielded(login: string): boolean;
   grantVip(login: string, displayName: string, streams: number): void;
   forgetVip(login: string): void;
+  /** A viewer changed their Twitch name. */
+  renameViewer(from: string, to: string, displayName: string): void;
   /** Removes VIP from timed VIPs whose last stream is over. */
   expireNow(): Promise<void>;
 }
 
 let expiring = false;
+
+/** Recent viewer lines, so the stream's real first is found even when the start is noticed late. */
+const recent: FirstCandidate[] = [];
+/** Who was first in the stream on now. Remembered while the perk is off, so switching it on mid-stream picks right. */
+let heard: { stream: number; line: FirstCandidate } | null = null;
+let clock: StreamClock = 'twitch';
+const PIN_RETRY_MS = 8_000;
+
+/** Tests: forget what was heard. */
+export function resetPerksRuntime() {
+  recent.length = 0;
+  heard = null;
+}
 
 export const usePerksStore = create<PerksStoreState>((set, get) => {
   const commit = (perks: PerksState) => {
@@ -81,9 +104,41 @@ export const usePerksStore = create<PerksStoreState>((set, get) => {
     persist(perks);
   };
 
+  const pin = (messageId: string, name: string, lastTry: boolean) => {
+    const failed = (reason: string) => {
+      if (lastTry) log('obs-error', `Could not pin ${name}'s first message: ${reason}`);
+      // Right at the start Twitch may not be ready for it yet
+      else setTimeout(() => pin(messageId, name, true), PIN_RETRY_MS);
+    };
+    rpc
+      .invoke(Channels.TwitchPinMessage, { messageId })
+      .then((res) => {
+        if (!res?.ok) failed(res?.error ?? 'unknown error');
+      })
+      .catch((err: unknown) => failed(err instanceof Error ? err.message : String(err)));
+  };
+
+  /** Gives the perk to the earliest viewer line of the stream, once, whether it came before or after the start was noticed. */
+  const settleFirstChatter = () => {
+    const { perks, liveStream } = get();
+    if (liveStream === null) return;
+    if (!heard || !sameStream(heard.stream, liveStream)) {
+      const line = earliestSince(recent, liveStream, clock);
+      if (!line) return;
+      heard = { stream: liveStream, line };
+    }
+    const { line } = heard;
+    const first = firstChatterFrom(perks, { id: line.messageId, userLogin: line.login, username: line.login, displayName: line.name }, liveStream, Date.now());
+    if (!first) return;
+    commit({ ...perks, updatedAt: Date.now(), firstChatter: first });
+    log('trigger', `First chatter of the stream: ${first.displayName}`);
+    if (perks.settings.pin && first.messageId) pin(first.messageId, first.displayName, false);
+  };
+
   return {
     perks: readLocal(),
     liveStream: null,
+    twitchStream: null,
     statusKnown: false,
 
     loadFromHost: async () => {
@@ -108,12 +163,19 @@ export const usePerksStore = create<PerksStoreState>((set, get) => {
     setSettings: (patch) => {
       const perks = get().perks;
       commit({ ...perks, updatedAt: Date.now(), settings: { ...perks.settings, ...patch } });
+      if (patch.enabled) settleFirstChatter();
+    },
+
+    onLiveState: (state) => {
+      if (state.source) clock = state.source;
+      set({ liveStream: state.status === 'live' ? state.startedAt : null });
+      settleFirstChatter();
     },
 
     onStreamStatus: (live, startedAt) => {
       const stream = live && startedAt && startedAt > 0 ? startedAt : null;
       if (live && stream === null) return; // live without a start time: nothing to key it by
-      set({ liveStream: stream, statusKnown: true });
+      set({ twitchStream: stream, statusKnown: true });
       if (stream !== null) {
         const next = noteLiveStream(get().perks, stream, Date.now());
         if (next !== get().perks) commit(next);
@@ -121,30 +183,23 @@ export const usePerksStore = create<PerksStoreState>((set, get) => {
       void get().expireNow();
     },
 
-    onStatusUnknown: () => set({ liveStream: null, statusKnown: false }),
+    onStatusUnknown: () => set({ twitchStream: null, statusKnown: false }),
 
     onChatMessage: (message) => {
-      const { perks, liveStream } = get();
-      const broadcaster = useConnectionStore.getState().twitchChannel?.replace(/^#+/, '');
-      const hiddenBots = useConnectionStore.getState().hiddenBots;
-      const first = firstChatterFrom(perks, message, liveStream, Date.now(), (login) => isIgnoredUser(login, broadcaster, ...hiddenBots));
-      if (!first) return;
-      commit({ ...perks, updatedAt: Date.now(), firstChatter: first });
-      log('trigger', `First chatter of the stream: ${first.displayName}`);
-      if (perks.settings.pin && first.messageId) {
-        rpc
-          .invoke(Channels.TwitchPinMessage, { messageId: first.messageId })
-          .then((res) => {
-            if (!res?.ok) log('obs-error', `Could not pin ${first.displayName}'s first message: ${res?.error ?? 'unknown error'}`);
-          })
-          .catch((err: unknown) => log('obs-error', `Could not pin ${first.displayName}'s first message: ${err instanceof Error ? err.message : String(err)}`));
-      }
+      if (message.isSelf || message.isBroadcaster || message.id?.startsWith('self-')) return;
+      const login = loginKey(message.userLogin || message.username);
+      const connection = useConnectionStore.getState();
+      if (!login || isIgnoredUser(login, connection.twitchChannel?.replace(/^#+/, ''), ...connection.hiddenBots)) return;
+      const now = Date.now();
+      const name = (message.displayName || message.username || login).trim();
+      pushCandidate(recent, { login, name, sentAt: message.sentAtMs ?? now, arrivedAt: now, messageId: message.id }, now);
+      settleFirstChatter();
     },
 
     isShielded: (login) => isFirstChatterShielded(get().perks, login, get().liveStream),
 
     grantVip: (login, displayName, streams) => {
-      commit(grantTimedVip(get().perks, login, displayName, streams, get().liveStream, Date.now()));
+      commit(grantTimedVip(get().perks, login, displayName, streams, get().twitchStream, Date.now()));
     },
 
     forgetVip: (login) => {
@@ -152,9 +207,15 @@ export const usePerksStore = create<PerksStoreState>((set, get) => {
       if (next !== get().perks) commit(next);
     },
 
+    renameViewer: (from, to, displayName) => {
+      if (heard?.line.login === loginKey(from)) heard = { ...heard, line: { ...heard.line, login: loginKey(to), name: displayName } };
+      const next = renameInPerks(get().perks, from, to, displayName, Date.now());
+      if (next !== get().perks) commit(next);
+    },
+
     expireNow: async () => {
       if (expiring || !get().statusKnown || !useConnectionStore.getState().twitchConnected) return;
-      const due = expiredVips(get().perks, get().liveStream);
+      const due = expiredVips(get().perks, get().twitchStream);
       if (due.length === 0) return;
       expiring = true;
       try {

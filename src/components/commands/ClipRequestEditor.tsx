@@ -6,6 +6,7 @@ import type { ClipSkipWho } from '../../lib/clipSkip';
 import { parseTwitchClipLink } from '../../lib/twitchClipLink';
 import {
   CLIP_REQUEST_MESSAGE_KINDS,
+  CLIP_REQUEST_ROLES,
   DEFAULT_CLIP_REQUEST_INPUT,
   DEFAULT_CLIP_REQUEST_SKIP_COMMAND,
   MAX_CLIP_REQUEST_MAX_PER_USER,
@@ -52,10 +53,12 @@ export function clipRequestEditorValue(step: SequenceStep, lang: 'en' | 'ar'): C
 }
 
 export function clipRequestEditorToStep(value: ClipRequestEditorValue): Partial<SequenceStep> {
-  const { messages, blockedText, ...s } = value;
+  const { messages, blockedText, allowedRoles, ...s } = value;
   return {
     clipRequest: {
       ...s,
+      // left out = everyone
+      ...(allowedRoles === null ? {} : { allowedRoles }),
       input: s.input.trim() || DEFAULT_CLIP_REQUEST_INPUT,
       blockedChannels: cleanChannelList(blockedText),
       caption: s.caption.trim(),
@@ -169,6 +172,47 @@ export function ClipRequestEditor({ lang, value, onChange }: ClipRequestEditorPr
           ))}
         </div>
         <p className="text-[11px] text-muted" dir="auto">{tx('inputHint')}</p>
+      </div>
+
+      {/* Who */}
+      <div className={boxClass}>
+        <span className={sectionTitle}>{tx('who')}</span>
+        <SegmentedControl<'everyone' | 'roles'>
+          value={value.allowedRoles === null ? 'everyone' : 'roles'}
+          onChange={(who) => onChange({ allowedRoles: who === 'everyone' ? null : value.allowedRoles ?? [...CLIP_REQUEST_ROLES] })}
+          options={[
+            { value: 'everyone', label: tx('who.everyone') },
+            { value: 'roles', label: tx('who.roles') },
+          ]}
+        />
+        {value.allowedRoles !== null && (
+          <>
+            <div className="flex flex-wrap gap-2" role="group" aria-label={tx('who')}>
+              {CLIP_REQUEST_ROLES.map((role) => {
+                const on = value.allowedRoles!.includes(role);
+                return (
+                  <label
+                    key={role}
+                    className={`flex h-8 cursor-pointer items-center gap-2 rounded-md border px-3 text-[12px] transition-colors focus-within:ring-2 focus-within:ring-accent ${
+                      on ? 'border-accent bg-accent/15 text-zinc-100' : 'border-white/10 bg-white/[0.03] text-zinc-300 hover:border-white/20'
+                    }`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={on}
+                      onChange={(e) =>
+                        onChange({ allowedRoles: CLIP_REQUEST_ROLES.filter((r) => (r === role ? e.target.checked : value.allowedRoles!.includes(r))) })
+                      }
+                      className="size-3.5 accent-[#6366f1]"
+                    />
+                    <span dir="auto">{tx(`role.${role}`)}</span>
+                  </label>
+                );
+              })}
+            </div>
+            <p className="text-[11px] text-muted" dir="auto">{tx('whoHint')}</p>
+          </>
+        )}
       </div>
 
       {/* Limits */}

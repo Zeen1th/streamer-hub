@@ -287,8 +287,8 @@ export function ChatSettingsPanel({ selectedPart }: ChatSettingsPanelProps) {
   );
 
   return (
-    <div className="flex h-full flex-col overflow-hidden bg-surface-2">
-      <header className="flex h-[44px] shrink-0 items-center justify-between gap-2 border-b border-hair px-3">
+    <div className="@container flex h-full flex-col overflow-hidden bg-surface-2">
+      <header className="flex min-h-[44px] shrink-0 items-center justify-between gap-2 border-b border-hair px-3">
         <div className="flex items-center gap-2 min-w-0">
           <Wand2 size={16} className="text-accent-text shrink-0" />
           <h2 className="font-display text-base uppercase tracking-[0.04em] text-ink truncate">
@@ -299,59 +299,21 @@ export function ChatSettingsPanel({ selectedPart }: ChatSettingsPanelProps) {
           {store.saveState === 'saving' && (
             <span className="flex items-center gap-1 text-[11px] text-accent-text font-mono">
               <RefreshCw size={12} className="animate-spin shrink-0" />
-              <span className="hidden sm:inline">{t(lang, 'chat.saving')}</span>
+              <span className="hidden @md:inline">{t(lang, 'chat.saving')}</span>
             </span>
           )}
           {store.saveState === 'saved' && (
             <span className="flex items-center gap-1 text-[11px] text-emerald-400 font-mono">
               <Check size={12} className="shrink-0" />
-              <span className="hidden sm:inline">{t(lang, 'chat.saved')}</span>
+              <span className="hidden @md:inline">{t(lang, 'chat.saved')}</span>
             </span>
           )}
           {store.saveState === 'error' && (
             <span className="flex items-center gap-1 text-[11px] text-rose-400 font-mono" title={t(lang, 'chat.saveFailed')}>
               <AlertCircle size={12} className="shrink-0" />
-              <span className="hidden sm:inline">{t(lang, 'chat.saveFailed')}</span>
+              <span className="hidden @md:inline">{t(lang, 'chat.saveFailed')}</span>
             </span>
           )}
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={handleCopySettings}
-            title={t(lang, 'chat.overlays.copySettings')}
-            className="h-7 px-2 text-xs"
-          >
-            {panelCopiedFeedback ? (
-              <>
-                <Check size={13} className="text-emerald-400 me-1 shrink-0" />
-                <span className="hidden xl:inline text-emerald-400">{t(lang, 'chat.overlays.copied')}</span>
-              </>
-            ) : (
-              <>
-                <Copy size={13} className="me-1 shrink-0" />
-                <span className="hidden xl:inline">{t(lang, 'chat.overlays.copySettings')}</span>
-              </>
-            )}
-          </Button>
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={handlePasteSettings}
-            title={t(lang, 'chat.overlays.pasteSettings')}
-            className="h-7 px-2 text-xs"
-          >
-            {panelPastedFeedback ? (
-              <>
-                <Check size={13} className="text-emerald-400 me-1 shrink-0" />
-                <span className="hidden xl:inline text-emerald-400">{t(lang, 'chat.overlays.pasted')}</span>
-              </>
-            ) : (
-              <>
-                <ClipboardPaste size={13} className="me-1 shrink-0" />
-                <span className="hidden xl:inline">{t(lang, 'chat.overlays.pasteSettings')}</span>
-              </>
-            )}
-          </Button>
           <Button
             variant="outline"
             size="sm"
@@ -360,8 +322,8 @@ export function ChatSettingsPanel({ selectedPart }: ChatSettingsPanelProps) {
             title={t(lang, 'chat.saveSettings')}
             className="h-7 px-2 text-xs"
           >
-            <Save size={13} className="me-1 shrink-0" />
-            <span className="hidden md:inline">{t(lang, 'chat.saveSettings')}</span>
+            <Save size={13} className="shrink-0" />
+            <span className="hidden whitespace-nowrap @lg:inline">{t(lang, 'chat.saveSettings')}</span>
           </Button>
           <Button
             variant="ghost"
@@ -372,7 +334,7 @@ export function ChatSettingsPanel({ selectedPart }: ChatSettingsPanelProps) {
             className="h-7 px-2 text-xs"
           >
             <RefreshCw size={14} className={reloadingObs ? 'animate-spin text-accent-text shrink-0' : 'shrink-0'} />
-            <span className="hidden md:inline ms-1">{t(lang, 'chat.refreshObs')}</span>
+            <span className="ms-1 hidden whitespace-nowrap @lg:inline">{t(lang, 'chat.refreshObs')}</span>
           </Button>
           <Switch
             checked={settings.enabled}
@@ -382,7 +344,7 @@ export function ChatSettingsPanel({ selectedPart }: ChatSettingsPanelProps) {
         </div>
       </header>
 
-      <div role="tablist" aria-label={lang === 'ar' ? 'أقسام الإعدادات' : 'Settings sections'} className="flex shrink-0 gap-1 overflow-x-auto border-b border-hair px-2 py-1.5">
+      <div role="tablist" aria-label={lang === 'ar' ? 'أقسام الإعدادات' : 'Settings sections'} className="flex shrink-0 flex-wrap gap-1 border-b border-hair px-2 py-1.5">
         {TABS.map((item) => (
           <button
             key={item.id}
@@ -421,7 +383,8 @@ export function ChatSettingsPanel({ selectedPart }: ChatSettingsPanelProps) {
                 </Button>
               ))}
             </div>
-            <div className="flex items-center gap-2 border-t border-hair pt-2">
+            {/* The overlays have these in the bar above */}
+            {target === 'obs-chat' && <div className="flex items-center gap-2 border-t border-hair pt-2">
               <Button
                 variant="outline"
                 size="sm"
@@ -458,7 +421,7 @@ export function ChatSettingsPanel({ selectedPart }: ChatSettingsPanelProps) {
                   </>
                 )}
               </Button>
-            </div>
+            </div>}
           </div>,
         )}
 

@@ -321,15 +321,6 @@ export function CommandsView() {
       return;
     }
 
-    if (type === 'clip_request') {
-      const id = useSequenceStore.getState().addClipRequestCommand(t(lang, 'clipreq.commandName'));
-      if (group !== 'all' && group !== 'sequences') {
-        useToolStore.getState().setGroup('all');
-      }
-      setSelected([`sequence:${id}`]);
-      return;
-    }
-
     if (type === 'sequence') {
       const id = useSequenceStore.getState().add();
       if (group !== 'all' && group !== 'sequences') {

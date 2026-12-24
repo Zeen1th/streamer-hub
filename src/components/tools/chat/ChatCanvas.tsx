@@ -103,8 +103,8 @@ export function ChatCanvas({
     const element = viewportRef.current;
     if (!element) return;
     const measure = () => {
-      const rect = element.getBoundingClientRect();
-      setFit(fitScale({ width: rect.width - 24, height: rect.height - 24 }, CHAT_OVERLAY_CANVAS));
+      // Layout pixels, so a zoomed page still fits
+      setFit(fitScale({ width: element.clientWidth - 26, height: element.clientHeight - 26 }, CHAT_OVERLAY_CANVAS));
     };
     measure();
     const observer = new ResizeObserver(measure);
@@ -281,15 +281,17 @@ export function ChatCanvas({
     <div className="flex h-full flex-col overflow-hidden bg-surface-3">
       <style>{canvasChromeStyles}</style>
 
-      <div className="flex h-[34px] shrink-0 items-center justify-between gap-2 border-b border-rule bg-surface px-3">
-        <div className="flex items-center gap-2.5">
-          <Tv size={16} className="text-primary" />
-          <h2 className="font-display text-base uppercase tracking-[0.04em] text-ink">
+      {/* Grows to a second row when the canvas is narrow; labels drop to icons (with tooltips) before that */}
+      <div className="@container shrink-0 border-b border-rule bg-surface">
+      <div className="flex min-h-[44px] flex-wrap items-center justify-between gap-x-3 gap-y-1.5 px-3 py-1.5">
+        <div className="hidden items-center gap-2.5 @3xl:flex">
+          <Tv size={16} className="shrink-0 text-primary" />
+          <h2 className="whitespace-nowrap font-display text-base uppercase tracking-[0.04em] text-ink">
             {t(lang, 'chat.preview.title')}
           </h2>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
           <div className="flex border border-ink/25">
             <button
               type="button"
@@ -330,9 +332,12 @@ export function ChatCanvas({
               <Button variant="ghost" size="sm" onClick={onRedo} disabled={!canRedo} title="Ctrl+Shift+Z">
                 <Redo2 size={14} />
               </Button>
-              <label className="inline-flex h-8 cursor-pointer items-center gap-1.5 border border-ink/25 px-2 font-sans text-xs font-bold uppercase tracking-wider text-ink/80 hover:bg-ink/5">
-                <ImageIcon size={13} />
-                {t(lang, 'chat.canvas.backdrop')}
+              <label
+                title={t(lang, 'chat.canvas.backdrop')}
+                className="inline-flex h-[26px] cursor-pointer items-center gap-1.5 rounded-[4px] border border-white/[0.07] bg-white/[0.035] px-2.5 font-sans text-[11.5px] font-medium text-ink/80 hover:bg-white/[0.08]"
+              >
+                <ImageIcon size={13} className="shrink-0" />
+                <span className="hidden whitespace-nowrap @2xl:inline">{t(lang, 'chat.canvas.backdrop')}</span>
                 <input type="file" accept="image/*" className="hidden" onChange={loadBackdrop} />
               </label>
               {backdrop && (
@@ -347,9 +352,11 @@ export function ChatCanvas({
             variant={store.obsPreviewEnabled ? 'primary' : 'outline'}
             size="sm"
             onClick={toggleObsPreview}
-            title={t(lang, 'chat.obsPreviewHint')}
+            aria-label={t(lang, 'chat.obsPreview')}
+            aria-pressed={store.obsPreviewEnabled}
+            title={`${t(lang, 'chat.obsPreview')}: ${t(lang, 'chat.obsPreviewHint')}`}
           >
-            <Tv size={13} /> {t(lang, 'chat.obsPreview')}
+            <Tv size={13} className="shrink-0" /> <span className="hidden whitespace-nowrap @xl:inline">{t(lang, 'chat.obsPreview')}</span>
           </Button>
 
           <Button
@@ -362,8 +369,8 @@ export function ChatCanvas({
             <RotateCw size={14} className={reloadingObs ? 'animate-spin text-accent-text' : ''} />
           </Button>
 
-          <Button variant="outline" size="sm" onClick={sendTestMessage} title={t(lang, 'chat.preview.test')}>
-            <Sparkles size={14} /> {t(lang, 'chat.preview.test')}
+          <Button variant="outline" size="sm" onClick={sendTestMessage} title={t(lang, 'chat.preview.test')} aria-label={t(lang, 'chat.preview.test')}>
+            <Sparkles size={14} className="shrink-0" /> <span className="hidden whitespace-nowrap @xl:inline">{t(lang, 'chat.preview.test')}</span>
           </Button>
 
           {!isEdit && (
@@ -372,6 +379,7 @@ export function ChatCanvas({
             </Button>
           )}
         </div>
+      </div>
       </div>
 
       <div

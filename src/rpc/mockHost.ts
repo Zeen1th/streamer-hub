@@ -363,6 +363,8 @@ export class MockHost {
     this.schedule(() => this.handleRequest(message), this.latency());
   }
 
+  private obs = { connected: true, autoConnect: true, retrying: true };
+
   private emit(message: RpcEnvelope): void {
     for (const handler of this.listeners) handler(message);
   }
@@ -671,20 +673,32 @@ export class MockHost {
       case Channels.ObsWebsocketGetStatus:
       case 'obs/websocket-get-status':
         this.respond(request, {
-          connected: true,
+          connected: this.obs.connected,
           host: '127.0.0.1',
           port: 4455,
           hasPassword: false,
+          autoConnect: this.obs.autoConnect,
+          waiting: this.obs.retrying && !this.obs.connected,
+          // Preview the reasons with localStorage['mock-obs-failure'] = 'wrong_password' | 'server_disabled'
+          failure: this.obs.connected ? null : ((localStorage.getItem('mock-obs-failure') as 'wrong_password' | 'server_disabled' | null) ?? 'unreachable'),
         });
         break;
       case Channels.ObsWebsocketConnect:
       case 'obs/websocket-connect':
+        this.obs = { ...this.obs, connected: true, retrying: this.obs.autoConnect };
         this.respond(request, { ok: true });
         break;
       case Channels.ObsWebsocketDisconnect:
       case 'obs/websocket-disconnect':
+        this.obs = { ...this.obs, connected: false, retrying: false };
         this.respond(request, { ok: true });
         break;
+      case Channels.ObsWebsocketSetAutoConnect: {
+        const enabled = (request.payload as { enabled: boolean }).enabled;
+        this.obs = { ...this.obs, autoConnect: enabled, retrying: enabled };
+        this.respond(request, { ok: true });
+        break;
+      }
       case Channels.ObsWebsocketAutoDetect:
       case 'obs/websocket-auto-detect':
         this.respond(request, {
@@ -710,7 +724,8 @@ export class MockHost {
         break;
       case Channels.ObsMuteSource:
       case 'obs/mute-source':
-        this.respond(request, { ok: true });
+        // Preview the "was already muted" note with localStorage['mock-already-muted'] = '1'
+        this.respond(request, { ok: true, alreadyMuted: localStorage.getItem('mock-already-muted') === '1' });
         break;
       case Channels.AudioSpeakTts:
       case 'audio/speak-tts':

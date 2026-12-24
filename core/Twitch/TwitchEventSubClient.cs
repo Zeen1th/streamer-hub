@@ -30,6 +30,7 @@ public sealed class TwitchEventSubClient : IAsyncDisposable
     public event Action<string>? ChannelTitleUpdated;
     public event Action<TwitchRaidEvent>? RaidReceived;
     public event Action<TwitchFollowEvent>? FollowReceived;
+    public event Action<TwitchStreamLiveEvent>? StreamLiveChanged;
     public event Action<string>? LogMessage;
 
     /// <summary>The streamer's saved access token right now; read on every (re)connect so a refreshed token is used.</summary>
@@ -178,7 +179,8 @@ public sealed class TwitchEventSubClient : IAsyncDisposable
         _silenceLimit = TimeSpan.FromSeconds(Math.Clamp(seconds, 10, 600) + 10);
     }
 
-    private async Task HandleMessageAsync(string json, CancellationToken ct)
+    /// <summary>One message from Twitch. Public so the tests can feed it the documented samples.</summary>
+    public async Task HandleMessageAsync(string json, CancellationToken ct)
     {
         try
         {
@@ -206,15 +208,16 @@ public sealed class TwitchEventSubClient : IAsyncDisposable
                         await SubscribeAsync(sessionId, "channel.channel_points_custom_reward_redemption.add", "1", new { broadcaster_user_id = id }, "Channel Points redemptions", ct).ConfigureAwait(false);
                         await SubscribeAsync(sessionId, "channel.update", "2", new { broadcaster_user_id = id }, "channel update events", ct).ConfigureAwait(false);
                         await SubscribeAsync(sessionId, "channel.raid", "1", new { to_broadcaster_user_id = id }, "channel raid events", ct).ConfigureAwait(false);
+                        await SubscribeAsync(sessionId, "stream.online", "1", new { broadcaster_user_id = id }, "stream start events", ct).ConfigureAwait(false);
+                        await SubscribeAsync(sessionId, "stream.offline", "1", new { broadcaster_user_id = id }, "stream end events", ct).ConfigureAwait(false);
                         await SubscribeAsync(sessionId, "channel.follow", "2", new { broadcaster_user_id = id, moderator_user_id = id }, "channel follow events", ct).ConfigureAwait(false);
                     }
                 }
             }
             else if (messageType == "notification")
             {
-                var subType = metadata.TryGetProperty("subscription", out var sub) && sub.TryGetProperty("type", out var st)
-                    ? st.GetString()
-                    : null;
+                // Twitch puts the type in metadata.subscription_type (and again in payload.subscription.type)
+                var subType = metadata.TryGetProperty("subscription_type", out var st) ? st.GetString() : null;
 
                 if (root.TryGetProperty("payload", out var payload) &&
                     payload.TryGetProperty("event", out var ev))
@@ -250,7 +253,15 @@ public sealed class TwitchEventSubClient : IAsyncDisposable
                         Log($"Twitch EventSub Follow: {userName} followed!");
                         FollowReceived?.Invoke(follow);
                     }
-                    else
+                    else if (string.Equals(subType, "stream.online", StringComparison.OrdinalIgnoreCase))
+                    {
+                        StreamLiveChanged?.Invoke(new TwitchStreamLiveEvent(true, ev.TryGetProperty("started_at", out var started) ? started.GetString() : null));
+                    }
+                    else if (string.Equals(subType, "stream.offline", StringComparison.OrdinalIgnoreCase))
+                    {
+                        StreamLiveChanged?.Invoke(new TwitchStreamLiveEvent(false, null));
+                    }
+                    else if (string.Equals(subType, "channel.channel_points_custom_reward_redemption.add", StringComparison.OrdinalIgnoreCase))
                     {
                         var redemptionId = ev.TryGetProperty("id", out var idProp) ? idProp.GetString() ?? Guid.NewGuid().ToString() : Guid.NewGuid().ToString();
                         var reward = ev.TryGetProperty("reward", out var r) ? r : default;

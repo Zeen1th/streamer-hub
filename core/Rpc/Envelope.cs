@@ -180,6 +180,7 @@ public static class Channels
     public const string ObsWebsocketConnect = "obs/websocket-connect";
     public const string ObsWebsocketDisconnect = "obs/websocket-disconnect";
     public const string ObsWebsocketAutoDetect = "obs/websocket-auto-detect";
+    public const string ObsWebsocketSetAutoConnect = "obs/websocket-set-auto-connect";
     public const string ObsGetAudioSources = "obs/get-audio-sources";
     public const string ObsMuteSource = "obs/mute-source";
     public const string TikTokGetStatus = "tiktok/get-status";
@@ -218,6 +219,10 @@ public static class Events
     public const string TwitchSub = "twitch/sub";
     public const string TwitchCheer = "twitch/cheer";
     public const string ObsWebsocketStatusChanged = "obs/websocket-status-changed";
+    /// <summary>OBS started or stopped streaming, or its connection dropped (live: null).</summary>
+    public const string ObsStreamChanged = "obs/stream-changed";
+    /// <summary>Twitch announced that the channel went live or offline.</summary>
+    public const string TwitchStreamLive = "twitch/stream-live";
     public const string VotesChanged = "votes/changed";
     public const string AlertsProgress = "alerts/progress";
     public const string AlertsCompleted = "alerts/completed";

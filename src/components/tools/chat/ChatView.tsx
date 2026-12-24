@@ -49,6 +49,8 @@ function ChatViewInner({ target }: { target: ChatTarget }) {
     }
     return DEFAULT_CHAT_INSPECTOR_WIDTH;
   });
+  // The width the streamer chose; a small window only narrows it for as long as it is small
+  const chosenWidth = useRef(inspectorWidth);
 
   const changeMode = (next: CanvasMode) => {
     setMode(next);
@@ -58,6 +60,7 @@ function ChatViewInner({ target }: { target: ChatTarget }) {
   const updateWidth = (nextWidth: number) => {
     const containerWidth = containerRef.current?.getBoundingClientRect().width;
     const clamped = clampChatInspectorWidth(nextWidth, containerWidth);
+    chosenWidth.current = clamped;
     setInspectorWidth(clamped);
     try {
       localStorage.setItem(storageKey, String(clamped));
@@ -82,6 +85,7 @@ function ChatViewInner({ target }: { target: ChatTarget }) {
       const targetWidth = startWidth + deltaX;
       const containerWidth = container?.getBoundingClientRect().width;
       const clamped = clampChatInspectorWidth(targetWidth, containerWidth);
+      chosenWidth.current = clamped;
       setInspectorWidth(clamped);
       try {
         localStorage.setItem(storageKey, String(clamped));
@@ -128,7 +132,7 @@ function ChatViewInner({ target }: { target: ChatTarget }) {
     const observer = new ResizeObserver((entries) => {
       const entry = entries[0];
       if (entry) {
-        setInspectorWidth((curr) => clampChatInspectorWidth(curr, entry.contentRect.width));
+        setInspectorWidth(clampChatInspectorWidth(chosenWidth.current, entry.contentRect.width));
       }
     });
     observer.observe(container);

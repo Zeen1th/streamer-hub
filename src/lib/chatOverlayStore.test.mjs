@@ -421,4 +421,97 @@ test('copies and pastes settings between overlays', async () => {
   assert.equal(store.getState().settings.bubble.background.color, '#123456');
 });
 
+function twoOverlays(extra = {}) {
+  const host = {
+    default: settings({ text: { size: 20 } }),
+    second: settings({ text: { size: 30 } }),
+  };
+  const previews = [];
+  const h = harness({
+    loadOverlays: async () => [
+      { id: 'default', name: 'Main Overlay', isMain: true, settings: host.default },
+      { id: 'second', name: 'Second', isMain: false, settings: host.second },
+    ],
+    saveSettings: async (value) => {
+      host.default = value;
+      return true;
+    },
+    saveOverlay: async (overlay) => {
+      host[overlay.id] = overlay.settings;
+      return true;
+    },
+    setPreview: async (enabled, _samples, id) => {
+      previews.push([id, enabled]);
+    },
+    getOverlayUrl: async (id) => `http://127.0.0.1:49178/chat-overlay.html?id=${id}`,
+    ...extra,
+  });
+  return { ...h, host, previews };
+}
 
+test('editing one overlay never touches the other, in the app or on the host', async () => {
+  const { store, host } = twoOverlays();
+  await store.getState().load();
+  await store.getState().setActiveOverlay('second');
+  await store.getState().updateSettings({ text: { size: 44 } });
+  await store.getState().saveNow();
+  assert.equal(host.second.text.size, 44);
+  assert.equal(host.default.text.size, 20, 'Main keeps its own look');
+
+  await store.getState().setActiveOverlay('default');
+  assert.equal(store.getState().settings.text.size, 20);
+  await store.getState().updateSettings({ text: { size: 21 } });
+  assert.equal(host.default.text.size, 21);
+  assert.equal(host.second.text.size, 44);
+});
+
+test('switching overlays while a save is running saves each to its own place', async () => {
+  let release;
+  const gate = new Promise((resolve) => (release = resolve));
+  const { store, host } = twoOverlays({
+    saveSettings: async (value) => {
+      await gate;
+      host.default = value;
+      return true;
+    },
+  });
+  await store.getState().load();
+  const first = store.getState().updateSettings({ text: { size: 22 } });
+  await store.getState().setActiveOverlay('second');
+  const second = store.getState().updateSettings({ text: { size: 45 } });
+  const third = store.getState().updateSettings({ text: { size: 46 } });
+  release();
+  await Promise.all([first, second, third]);
+  assert.equal(host.default.text.size, 22);
+  assert.equal(host.second.text.size, 46);
+  assert.equal(store.getState().saveState, 'saved');
+});
+
+test('a fast double switch ends on the last overlay with its own settings and URL', async () => {
+  const waits = {};
+  const { store } = twoOverlays({
+    getOverlayUrl: (id) => new Promise((resolve) => (waits[id] = () => resolve(`url-${id}`))),
+  });
+  const loading = store.getState().load();
+  await new Promise((r) => setTimeout(r, 5));
+  waits.default();
+  await loading;
+  const a = store.getState().setActiveOverlay('second');
+  const b = store.getState().setActiveOverlay('default');
+  waits.default();
+  await b;
+  waits.second();
+  await a;
+  assert.equal(store.getState().activeOverlayId, 'default');
+  assert.equal(store.getState().settings.text.size, 20);
+  assert.equal(store.getState().overlayUrl, 'url-default');
+});
+
+test('the OBS preview ends on the overlay you leave', async () => {
+  const { store, previews } = twoOverlays();
+  await store.getState().load();
+  await store.getState().setObsPreviewEnabled(true, []);
+  await store.getState().setActiveOverlay('second');
+  assert.equal(store.getState().obsPreviewEnabled, false);
+  assert.deepEqual(previews, [['default', true], ['default', false]]);
+});

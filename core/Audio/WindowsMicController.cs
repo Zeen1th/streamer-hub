@@ -55,217 +55,140 @@ internal interface IAudioEndpointVolume
     [PreserveSig] int GetVolumeRange(out float pflVolumeMindB, out float pflVolumeMaxdB, out float pflVolumeIncrementdB);
 }
 
+/// <summary>The PC's microphones. Tests use a fake, so they never touch the real ones.</summary>
+public interface IMicEndpoints
+{
+    IReadOnlyList<string> ActiveIds();
+    bool? IsMuted(string id);
+    bool SetMuted(string id, bool muted);
+}
+
+/// <summary>
+/// Mutes the Windows microphones for a while. Each one is checked first: a microphone the streamer had muted stays muted
+/// after the time is up, only the ones muted here are turned on again.
+/// </summary>
 public sealed class WindowsMicController : IDisposable
 {
-    private const int EDataFlowCapture = 1;       // eCapture
-    private const int DeviceStateActive = 1;      // DEVICE_STATE_ACTIVE
-    private const int ERoleConsole = 0;           // eConsole
-    private const int ERoleMultimedia = 1;        // eMultimedia
-    private const int ERoleCommunications = 2;    // eCommunications
-    private const int ClsCtxAll = 23;             // 0x17
-    private const int ClsCtxInprocServer = 1;
-
-    private readonly object _lock = new();
-    private readonly HashSet<string> _mutedDeviceIds = new(StringComparer.OrdinalIgnoreCase);
-    private CancellationTokenSource? _unmuteCts;
-    private bool _isMutedByUs;
+    private readonly IMicEndpoints _mics;
+    private readonly TimedMutes _mutes;
     private bool _disposed;
+
+    private static readonly System.Text.RegularExpressions.Regex MicName = new(
+        @"\b(mics?|micro|microphone|mikrofon|mikro)\b|مايك|ميكروفون|ميكرفون|مايكروفون",
+        System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    /// <summary>Is an OBS source with this name a microphone ("Mic/Aux", "My mic")? Then the Windows one may stand in for it when OBS cannot be reached.</summary>
+    public static bool LooksLikeMicrophone(string sourceName) => MicName.IsMatch(sourceName);
 
     public event Action<string>? LogMessage;
 
-    public bool SetMicrophoneMute(bool mute)
+    public WindowsMicController(IMicEndpoints? mics = null)
     {
-        try
-        {
-            var enumerator = (IMMDeviceEnumerator)new MMDeviceEnumeratorComObject();
-            var devicesToToggle = new Dictionary<string, IMMDevice>(StringComparer.OrdinalIgnoreCase);
+        _mics = mics ?? new WindowsMicEndpoints();
+        _mutes = new TimedMutes(id => Task.FromResult(_mics.IsMuted(id)), (id, muted) => Task.FromResult(_mics.SetMuted(id, muted)), watch: true);
+    }
 
-            // 1. Collect default capture devices for all roles (Communications, Console, Multimedia)
-            int[] roles = [ERoleConsole, ERoleCommunications, ERoleMultimedia];
-            foreach (int role in roles)
-            {
-                try
-                {
-                    int hr = enumerator.GetDefaultAudioEndpoint(EDataFlowCapture, role, out var dev);
-                    if (hr == 0 && dev != null)
-                    {
-                        if (dev.GetId(out string id) == 0 && !string.IsNullOrEmpty(id))
-                        {
-                            devicesToToggle[id] = dev;
-                        }
-                    }
-                }
-                catch
-                {
-                    // Ignore roles that don't have default devices
-                }
-            }
-
-            // 2. Also enumerate all active capture devices to catch any streamer mic setups
-            try
-            {
-                int hr = enumerator.EnumAudioEndpoints(EDataFlowCapture, DeviceStateActive, out var collection);
-                if (hr == 0 && collection != null)
-                {
-                    if (collection.GetCount(out uint count) == 0)
-                    {
-                        for (uint i = 0; i < count; i++)
-                        {
-                            if (collection.Item(i, out var dev) == 0 && dev != null)
-                            {
-                                if (dev.GetId(out string id) == 0 && !string.IsNullOrEmpty(id))
-                                {
-                                    devicesToToggle[id] = dev;
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            catch (Exception ex)
-            {
-                LogMessage?.Invoke($"Warning enumerating active capture endpoints: {ex.Message}");
-            }
-
-            if (devicesToToggle.Count == 0)
-            {
-                LogMessage?.Invoke("No active microphone endpoints found to toggle.");
-                return false;
-            }
-
-            int successCount = 0;
-            Guid ctx = Guid.NewGuid();
-
-            foreach (var (id, dev) in devicesToToggle)
-            {
-                try
-                {
-                    var volume = ActivateVolume(dev);
-                    if (volume == null) continue;
-
-                    int hr = volume.SetMute(mute, ref ctx);
-                    if (hr >= 0)
-                    {
-                        successCount++;
-                        if (mute)
-                        {
-                            _mutedDeviceIds.Add(id);
-                        }
-                        else
-                        {
-                            _mutedDeviceIds.Remove(id);
-                        }
-                    }
-                    else
-                    {
-                        LogMessage?.Invoke($"SetMute({mute}) failed for device {id} (HR: 0x{hr:X8})");
-                    }
-                }
-                catch (Exception ex)
-                {
-                    LogMessage?.Invoke($"Error toggling mute on device {id}: {ex.Message}");
-                }
-            }
-
-            _isMutedByUs = mute && successCount > 0;
-            LogMessage?.Invoke(mute 
-                ? $"Microphone(s) muted ({successCount}/{devicesToToggle.Count} devices)." 
-                : $"Microphone(s) unmuted ({successCount}/{devicesToToggle.Count} devices).");
-
-            return successCount > 0;
-        }
+    public async Task<MuteResult> MuteForDurationAsync(int durationSeconds)
+    {
+        if (_disposed) return MuteResult.Failed;
+        IReadOnlyList<string> ids;
+        try { ids = _mics.ActiveIds(); }
         catch (Exception ex)
         {
-            LogMessage?.Invoke($"Error setting microphone mute: {ex.Message}");
-            return false;
+            LogMessage?.Invoke($"Could not list the microphones: {ex.Message}");
+            return MuteResult.Failed;
         }
-    }
 
-    private static IAudioEndpointVolume? ActivateVolume(IMMDevice device)
-    {
-        var iid = typeof(IAudioEndpointVolume).GUID;
-        int hr = device.Activate(ref iid, ClsCtxAll, IntPtr.Zero, out var obj);
-        if (hr != 0 || obj is not IAudioEndpointVolume)
+        int muted = 0, already = 0;
+        foreach (var id in ids)
         {
-            hr = device.Activate(ref iid, ClsCtxInprocServer, IntPtr.Zero, out obj);
-        }
-        return obj as IAudioEndpointVolume;
-    }
-
-    public Task<bool> MuteForDurationAsync(int durationSeconds, CancellationToken ct = default)
-    {
-        lock (_lock)
-        {
-            if (_disposed) return Task.FromResult(false);
-
-            int seconds = Math.Max(1, Math.Min(durationSeconds, 3600));
-
-            // Cancel any previously scheduled unmute timer to reset duration
-            _unmuteCts?.Cancel();
-            _unmuteCts?.Dispose();
-
-            bool muted = SetMicrophoneMute(true);
-            if (!muted) return Task.FromResult(false);
-
-            _unmuteCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            var token = _unmuteCts.Token;
-
-            _ = Task.Run(async () =>
+            switch (await _mutes.MuteAsync(id, durationSeconds).ConfigureAwait(false))
             {
-                try
-                {
-                    await Task.Delay(TimeSpan.FromSeconds(seconds), token).ConfigureAwait(false);
-                    lock (_lock)
-                    {
-                        if (!_disposed)
-                        {
-                            SetMicrophoneMute(false);
-                        }
-                    }
-                }
-                catch (OperationCanceledException)
-                {
-                    // Overridden by another mute or explicit unmute
-                }
-            }, token);
-
-            return Task.FromResult(true);
+                case MuteResult.Muted: muted++; break;
+                case MuteResult.AlreadyMuted: already++; break;
+            }
         }
-    }
-
-    public void Unmute()
-    {
-        lock (_lock)
-        {
-            _unmuteCts?.Cancel();
-            _unmuteCts?.Dispose();
-            _unmuteCts = null;
-            SetMicrophoneMute(false);
-        }
+        LogMessage?.Invoke($"Microphones: {muted} muted for {durationSeconds}s, {already} already muted and left alone, {ids.Count - muted - already} failed.");
+        return muted > 0 ? MuteResult.Muted : already > 0 ? MuteResult.AlreadyMuted : MuteResult.Failed;
     }
 
     public void Dispose()
     {
-        lock (_lock)
-        {
-            if (_disposed) return;
-            _disposed = true;
+        if (_disposed) return;
+        _disposed = true;
+        try { _mutes.ReleaseAllAsync().Wait(TimeSpan.FromSeconds(2)); } catch { }
+        _mutes.Dispose();
+    }
+}
 
+public sealed class WindowsMicEndpoints : IMicEndpoints
+{
+    private const int EDataFlowCapture = 1;       // eCapture
+    private const int DeviceStateActive = 1;      // DEVICE_STATE_ACTIVE
+    private const int ClsCtxAll = 23;             // 0x17
+    private const int ClsCtxInprocServer = 1;
+
+    private static Dictionary<string, IMMDevice> Active()
+    {
+        var found = new Dictionary<string, IMMDevice>(StringComparer.Ordinal);
+        var enumerator = (IMMDeviceEnumerator)new MMDeviceEnumeratorComObject();
+
+        // The default microphone of each role (console, multimedia, communications)
+        for (var role = 0; role <= 2; role++)
+        {
             try
             {
-                _unmuteCts?.Cancel();
-                _unmuteCts?.Dispose();
-                _unmuteCts = null;
-
-                if (_isMutedByUs)
-                {
-                    SetMicrophoneMute(false);
-                }
+                if (enumerator.GetDefaultAudioEndpoint(EDataFlowCapture, role, out var dev) == 0) Add(dev);
             }
             catch
             {
-                // Suppress disposal errors
+                // no default device for this role
             }
         }
+
+        // And every other active one, whichever the streamer uses
+        if (enumerator.EnumAudioEndpoints(EDataFlowCapture, DeviceStateActive, out var all) == 0 && all != null && all.GetCount(out var count) == 0)
+        {
+            for (uint i = 0; i < count; i++)
+            {
+                if (all.Item(i, out var dev) == 0) Add(dev);
+            }
+        }
+        return found;
+
+        void Add(IMMDevice? dev)
+        {
+            if (dev != null && dev.GetId(out var id) == 0 && !string.IsNullOrEmpty(id)) found[id] = dev;
+        }
+    }
+
+    public IReadOnlyList<string> ActiveIds() => Active().Keys.ToArray();
+
+    public bool? IsMuted(string id)
+    {
+        try { return Volume(id) is { } volume && volume.GetMute(out var muted) >= 0 ? muted : null; }
+        catch { return null; }
+    }
+
+    public bool SetMuted(string id, bool muted)
+    {
+        try
+        {
+            var ctx = Guid.NewGuid();
+            return Volume(id) is { } volume && volume.SetMute(muted, ref ctx) >= 0;
+        }
+        catch { return false; }
+    }
+
+    private static IAudioEndpointVolume? Volume(string id)
+    {
+        if (!Active().TryGetValue(id, out var device)) return null;
+        var iid = typeof(IAudioEndpointVolume).GUID;
+        var hr = device.Activate(ref iid, ClsCtxAll, IntPtr.Zero, out var obj);
+        if (hr != 0 || obj is not IAudioEndpointVolume)
+        {
+            device.Activate(ref iid, ClsCtxInprocServer, IntPtr.Zero, out obj);
+        }
+        return obj as IAudioEndpointVolume;
     }
 }

@@ -25,8 +25,10 @@ export interface SequenceExecutionContext {
   clipCount?: number;
   /** Ids of the sequences that are calling this one (innermost last). Guards against loops. */
   callStack?: string[];
-  /** The chatter's roles, when the run came from chat (clip requests let mods and the streamer skip cooldowns). */
+  /** The chatter's roles, when the run came from chat (clip requests check them, and let mods and the streamer skip cooldowns). */
   isMod?: boolean;
+  isVip?: boolean;
+  isSubscriber?: boolean;
   isBroadcaster?: boolean;
 }
 

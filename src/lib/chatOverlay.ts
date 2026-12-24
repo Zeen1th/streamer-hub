@@ -616,7 +616,8 @@ export function clampChatInspectorWidth(
   if (typeof width !== 'number' || Number.isNaN(width)) return DEFAULT_CHAT_INSPECTOR_WIDTH;
   const dynamicMax =
     typeof containerWidth === 'number' && Number.isFinite(containerWidth)
-      ? Math.max(min, Math.min(max, containerWidth - reservedCanvasWidth))
+      ? // The stream canvas keeps at least 45% of a narrow window, so its toolbar and the preview stay usable
+        Math.max(min, Math.min(max, containerWidth - Math.max(reservedCanvasWidth, containerWidth < 900 ? containerWidth * 0.45 : 0)))
       : max;
   return Math.max(min, Math.min(Math.round(width), dynamicMax));
 }

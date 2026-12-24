@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   dropTimedVip,
+  renameInPerks,
   emptyPerks,
   expiredVips,
   firstChatterFrom,
@@ -108,4 +109,14 @@ test('stored perks are cleaned and the newer copy wins', () => {
   assert.equal(pickNewerPerks(p, null), p);
   assert.equal(pickNewerPerks(p, { ...p, updatedAt: 10 }).updatedAt, 10);
   assert.equal(pickNewerPerks(p, { ...p, updatedAt: 1 }).updatedAt, 9);
+});
+
+test('a name change moves the first chatter spot and the timed VIP', () => {
+  let p = grantTimedVip(emptyPerks(), 'oldname', 'OldName', 3, null, 1);
+  p = { ...p, firstChatter: { streamStartedAt: 5, login: 'oldname', displayName: 'OldName', at: 6 } };
+  const next = renameInPerks(p, 'OldName', 'newname', 'NewName', 9);
+  assert.equal(next.firstChatter.login, 'newname');
+  assert.deepEqual(next.timedVips.map((v) => [v.login, v.displayName, v.streams]), [['newname', 'NewName', 3]]);
+  assert.equal(next.updatedAt, 9);
+  assert.equal(renameInPerks(p, 'someone', 'else', 'Else', 9), p, 'nothing of theirs here');
 });

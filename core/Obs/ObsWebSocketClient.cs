@@ -3,32 +3,72 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using StreamerHub.Core.Audio;
 
 namespace StreamerHub.Core.Obs;
 
 public sealed record ObsAudioSourceInfo(string Name, string Kind, bool Muted);
-public sealed record ObsAutoDetectResult(bool Found, string Host, int Port, string Password, bool AuthRequired, string? ConfigPath);
+/// <summary>ServerEnabled is false when OBS has its WebSocket server switched off, so nothing can connect to it.</summary>
+public sealed record ObsAutoDetectResult(bool Found, string Host, int Port, string Password, bool AuthRequired, string? ConfigPath, bool ServerEnabled = true);
+
+/// <summary>
+/// Whether OBS is streaming. Live is null while OBS is not connected. Fresh is true when the start was seen happening
+/// (StartedAt is that moment) and false when OBS was already streaming on connect (StartedAt comes from its duration).
+/// </summary>
+public sealed record ObsStreamState(bool? Live, DateTimeOffset? StartedAt = null, bool Fresh = false);
+
+public enum ObsConnectFailure { None, Unreachable, WrongPassword, ServerDisabled }
 
 public sealed class ObsWebSocketClient : IAsyncDisposable
 {
-    private ClientWebSocket? _ws;
-    private CancellationTokenSource? _cts;
-    private Task? _readLoopTask;
+    /// <summary>One socket and its own state, so a closing connection never touches the one that replaced it.</summary>
+    private sealed class Connection
+    {
+        public readonly ClientWebSocket Ws = new();
+        public readonly CancellationTokenSource Cts = new();
+        public readonly SemaphoreSlim SendGate = new(1, 1);
+        /// <summary>True once OBS accepted us, false when the socket closed first.</summary>
+        public readonly TaskCompletionSource<bool> Identified = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public string Password = string.Empty;
+        public volatile bool Ready;
+    }
+
+    // obs-websocket's EventSubscription bits: General 1 << 0, Inputs 1 << 3, Outputs 1 << 6
+    private const int GeneralEvents = 1, InputEvents = 8, OutputEvents = 64;
+    private const int CloseAuthFailed = 4009;
+
+    private Connection? _conn;
     private readonly object _lock = new();
+    /// <summary>One connection attempt at a time: the retry loop, the Connect button and a mute step can ask together.</summary>
+    private readonly SemaphoreSlim _connectGate = new(1, 1);
+    private readonly SemaphoreSlim _retryNow = new(0, 1);
     private readonly Dictionary<string, TaskCompletionSource<JsonElement>> _pendingRequests = new(StringComparer.Ordinal);
 
     private string _host = "127.0.0.1";
     private int _port = 4455;
     private string _password = string.Empty;
-    private bool _disposed;
-    private bool _isIdentified;
+    private volatile bool _disposed;
+    private CancellationTokenSource? _autoCts;
+    private readonly TimedMutes _mutes;
 
-    public bool IsConnected => _ws?.State == WebSocketState.Open && _isIdentified;
+    public ObsWebSocketClient()
+    {
+        _mutes = new TimedMutes(name => GetInputMuteAsync(name), (name, muted) => SetInputMuteAsync(name, muted), log: msg => LogMessage?.Invoke("[OBS] " + msg));
+    }
+
+    public bool IsConnected => _conn is { Ready: true } c && c.Ws.State == WebSocketState.Open;
     public string Host => _host;
     public int Port => _port;
     public string Password => _password;
     public bool HasPassword => !string.IsNullOrEmpty(_password);
     public string? LastError { get; private set; }
+    public ObsConnectFailure LastFailure { get; private set; }
+    public ObsStreamState Stream { get; private set; } = new(null);
+    public bool AutoConnect => _autoCts is not null;
+
+    /// <summary>Wait between automatic attempts.</summary>
+    public TimeSpan RetryDelay { get; init; } = TimeSpan.FromSeconds(4);
+    public Func<ObsAutoDetectResult> ReadLocalConfig { get; init; } = TryAutoDetectLocalConfig;
 
     public static ObsAutoDetectResult TryAutoDetectLocalConfig()
     {
@@ -44,7 +84,8 @@ public sealed class ObsWebSocketClient : IAsyncDisposable
                 var port = root.TryGetProperty("server_port", out var p) ? p.GetInt32() : 4455;
                 var password = root.TryGetProperty("server_password", out var pw) ? pw.GetString() ?? string.Empty : string.Empty;
                 var authRequired = root.TryGetProperty("auth_required", out var ar) && ar.GetBoolean();
-                return new ObsAutoDetectResult(true, "127.0.0.1", port, password, authRequired, configPath);
+                var enabled = !root.TryGetProperty("server_enabled", out var se) || se.ValueKind != JsonValueKind.False;
+                return new ObsAutoDetectResult(true, "127.0.0.1", port, password, authRequired, configPath, enabled);
             }
         }
         catch
@@ -54,6 +95,9 @@ public sealed class ObsWebSocketClient : IAsyncDisposable
     }
 
     public event Action<bool>? ConnectionChanged;
+    public event Action<ObsStreamState>? StreamChanged;
+    /// <summary>The retry loop connected with the port and password OBS has now instead of the saved ones.</summary>
+    public event Action<ObsAutoDetectResult>? LocalConfigAdopted;
     public event Action<string>? LogMessage;
 
     public void Configure(string host, int port, string password)
@@ -66,140 +110,256 @@ public sealed class ObsWebSocketClient : IAsyncDisposable
         }
     }
 
-    public async Task<bool> ConnectAsync(CancellationToken cancellationToken = default)
+    /// <summary>
+    /// Keeps OBS connected while on: tries now and every few seconds until OBS answers, and again whenever it closes.
+    /// So it does not matter whether the app or OBS is opened first.
+    /// </summary>
+    public void SetAutoConnect(bool on)
     {
-        DisconnectInternal();
-
+        CancellationTokenSource? start = null;
         lock (_lock)
         {
-            if (_disposed) return false;
-            _cts = new CancellationTokenSource();
-            _isIdentified = false;
-            LastError = null;
+            if (_disposed || on == (_autoCts is not null)) return;
+            if (on)
+            {
+                start = _autoCts = new CancellationTokenSource();
+            }
+            else
+            {
+                _autoCts!.Cancel();
+                _autoCts = null;
+            }
         }
+        if (start is not null) _ = Task.Run(() => AutoConnectLoopAsync(start.Token));
+    }
 
+    private async Task AutoConnectLoopAsync(CancellationToken ct)
+    {
+        while (!ct.IsCancellationRequested)
+        {
+            try
+            {
+                if (!IsConnected && !await ConnectAsync(ct).ConfigureAwait(false) && !ct.IsCancellationRequested)
+                {
+                    await TryLocalConfigAsync(ct).ConfigureAwait(false);
+                }
+                // Woken early when the connection drops; the pause then lets OBS finish closing
+                // A refused password will not fix itself in a few seconds, so that is asked less often
+                var pause = !IsConnected && LastFailure == ObsConnectFailure.WrongPassword ? RetryDelay * 5 : RetryDelay;
+                await _retryNow.WaitAsync(pause, ct).ConfigureAwait(false);
+                if (!IsConnected) await Task.Delay(RetryDelay / 4, ct).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                return;
+            }
+            catch (Exception ex)
+            {
+                LastError = ex.Message;
+                try { await Task.Delay(RetryDelay, ct).ConfigureAwait(false); } catch { return; }
+            }
+        }
+    }
+
+    /// <summary>The saved port or password failed: if OBS on this PC has different ones now, use those.</summary>
+    private async Task TryLocalConfigAsync(CancellationToken ct)
+    {
+        var savedFailure = LastFailure;
+        string host; int port; string password;
+        lock (_lock) { host = _host; port = _port; password = _password; }
+        if (host is not ("127.0.0.1" or "localhost" or "::1")) return;
+        var local = ReadLocalConfig();
+        if (!local.Found) return;
+        if (!local.ServerEnabled && savedFailure == ObsConnectFailure.Unreachable)
+        {
+            LastFailure = ObsConnectFailure.ServerDisabled;
+            return;
+        }
+        if (local.Port == port && (local.Password == password || !local.AuthRequired)) return;
+
+        Configure(local.Host, local.Port, local.Password);
+        if (await ConnectAsync(ct).ConfigureAwait(false))
+        {
+            LocalConfigAdopted?.Invoke(local);
+            return;
+        }
+        // Did not help: keep what the user saved, unless they changed it meanwhile
+        lock (_lock)
+        {
+            if (_host == local.Host && _port == local.Port && _password == local.Password)
+            {
+                _host = host; _port = port; _password = password;
+            }
+        }
+        if (savedFailure == ObsConnectFailure.WrongPassword) LastFailure = savedFailure;
+    }
+
+    public async Task<bool> ConnectAsync(CancellationToken cancellationToken = default)
+    {
+        await _connectGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            var ws = new ClientWebSocket();
-            ws.Options.KeepAliveInterval = TimeSpan.FromSeconds(5);
-            var uri = new Uri($"ws://{_host}:{_port}");
+            string host, password; int port;
+            lock (_lock) { host = _host; port = _port; password = _password; }
+            var uri = new Uri($"ws://{host}:{port}");
 
-            using var timeoutCts = new CancellationTokenSource(TimeSpan.FromSeconds(4));
-            using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutCts.Token);
-            
-            await ws.ConnectAsync(uri, linkedCts.Token).ConfigureAwait(false);
+            // Someone else connected while this call waited its turn
+            if (IsConnected && _connectedTo == uri && _conn?.Password == password) return true;
+            Drop();
+            if (_disposed) return false;
 
-            lock (_lock)
+            var conn = new Connection { Password = password };
+            conn.Ws.Options.KeepAliveInterval = TimeSpan.FromSeconds(5);
+            try
             {
-                _ws = ws;
-            }
+                using var timeoutCts = new CancellationTokenSource(TimeSpan.FromSeconds(4));
+                using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutCts.Token);
+                await conn.Ws.ConnectAsync(uri, linkedCts.Token).ConfigureAwait(false);
 
-            _readLoopTask = Task.Run(() => ReadLoopAsync(_cts.Token));
+                lock (_lock) { _conn = conn; _connectedTo = uri; }
+                _ = Task.Run(() => ReadLoopAsync(conn));
 
-            // Wait up to 3 seconds for OpCode 2 (Identified)
-            var start = DateTime.UtcNow;
-            while ((DateTime.UtcNow - start).TotalSeconds < 3)
-            {
-                if (_isIdentified)
+                var ok = await conn.Identified.Task.WaitAsync(TimeSpan.FromSeconds(3), cancellationToken).ConfigureAwait(false);
+                if (!ok)
                 {
-                    LogMessage?.Invoke($"[OBS] Connected & Identified on ws://{_host}:{_port}");
-                    ConnectionChanged?.Invoke(true);
-                    return true;
+                    var refused = (int?)conn.Ws.CloseStatus == CloseAuthFailed;
+                    LastFailure = refused ? ObsConnectFailure.WrongPassword : ObsConnectFailure.Unreachable;
+                    LastError = refused ? "OBS refused the password" : "OBS closed the connection";
+                    Drop();
+                    return false;
                 }
-                if (_ws.State != WebSocketState.Open) break;
-                await Task.Delay(50, cancellationToken).ConfigureAwait(false);
             }
-
-            if (!_isIdentified)
+            catch (Exception ex)
             {
-                LastError = "Identification timeout";
-                DisconnectInternal();
+                if (!cancellationToken.IsCancellationRequested)
+                {
+                    LastFailure = ObsConnectFailure.Unreachable;
+                    LastError = ex is TimeoutException ? "Identification timeout" : ex.Message;
+                }
+                Drop();
+                try { conn.Ws.Dispose(); } catch { }
                 return false;
             }
 
+            LastError = null;
+            LastFailure = ObsConnectFailure.None;
+            LogMessage?.Invoke($"[OBS] Connected & Identified on ws://{host}:{port}");
+            ConnectionChanged?.Invoke(true);
+            _ = Task.Run(() => ReadStreamStatusAsync(conn));
             return true;
         }
-        catch (Exception ex)
+        finally
         {
-            LastError = ex.Message;
-            DisconnectInternal();
-            return false;
+            _connectGate.Release();
         }
     }
 
+    private Uri? _connectedTo;
+
+    /// <summary>Disconnects and stays disconnected (automatic connecting is switched off too).</summary>
     public void Disconnect()
     {
-        DisconnectInternal();
+        SetAutoConnect(false);
+        Drop();
         ConnectionChanged?.Invoke(false);
     }
 
-    private void DisconnectInternal()
+    private void Drop()
     {
         lock (_lock)
         {
-            _isIdentified = false;
-            try { _cts?.Cancel(); } catch { }
-            try { _ws?.Abort(); } catch { }
-            try { _ws?.Dispose(); } catch { }
-            _ws = null;
-
-            foreach (var kvp in _pendingRequests)
+            var conn = _conn;
+            _conn = null;
+            if (conn is not null)
             {
-                kvp.Value.TrySetCanceled();
+                conn.Ready = false;
+                try { conn.Cts.Cancel(); } catch { }
+                try { conn.Ws.Abort(); } catch { }
+                try { conn.Ws.Dispose(); } catch { }
             }
+            foreach (var kvp in _pendingRequests) kvp.Value.TrySetCanceled();
             _pendingRequests.Clear();
+        }
+        SetStream(new ObsStreamState(null));
+    }
+
+    private void SetStream(ObsStreamState next)
+    {
+        lock (_lock)
+        {
+            if (Stream == next) return;
+            Stream = next;
+        }
+        StreamChanged?.Invoke(next);
+    }
+
+    /// <summary>Is OBS already streaming, and since when? Asked once on connect; after that OBS sends events.</summary>
+    private async Task ReadStreamStatusAsync(Connection conn)
+    {
+        for (var attempt = 0; attempt < 3 && ReferenceEquals(_conn, conn) && conn.Ready; attempt++)
+        {
+            var res = await SendRequestAsync("GetStreamStatus").ConfigureAwait(false);
+            if (res is { } r && r.TryGetProperty("responseData", out var data) && data.ValueKind == JsonValueKind.Object &&
+                data.TryGetProperty("outputActive", out var active))
+            {
+                // An event that arrived meanwhile is newer than this answer
+                if (!ReferenceEquals(_conn, conn) || Stream.Live is not null) return;
+                var ms = data.TryGetProperty("outputDuration", out var d) && d.TryGetDouble(out var dur) ? dur : 0;
+                SetStream(active.ValueKind == JsonValueKind.True
+                    ? new ObsStreamState(true, DateTimeOffset.UtcNow - TimeSpan.FromMilliseconds(ms))
+                    : new ObsStreamState(false));
+                return;
+            }
+            await Task.Delay(1000).ConfigureAwait(false);
         }
     }
 
-    private async Task ReadLoopAsync(CancellationToken ct)
+    private async Task ReadLoopAsync(Connection conn)
     {
         var buffer = new byte[65536];
         var ms = new MemoryStream();
+        var ct = conn.Cts.Token;
 
         try
         {
-            while (!ct.IsCancellationRequested && _ws?.State == WebSocketState.Open)
+            while (!ct.IsCancellationRequested && conn.Ws.State == WebSocketState.Open)
             {
                 ms.SetLength(0);
                 WebSocketReceiveResult result;
                 do
                 {
-                    result = await _ws.ReceiveAsync(buffer, ct).ConfigureAwait(false);
-                    if (result.MessageType == WebSocketMessageType.Close)
-                    {
-                        break;
-                    }
+                    result = await conn.Ws.ReceiveAsync(buffer, ct).ConfigureAwait(false);
+                    if (result.MessageType == WebSocketMessageType.Close) return;
                     ms.Write(buffer, 0, result.Count);
                 }
                 while (!result.EndOfMessage);
 
-                if (result.MessageType == WebSocketMessageType.Close)
-                {
-                    break;
-                }
-
                 ms.Position = 0;
                 using var doc = JsonDocument.Parse(ms);
-                ProcessMessage(doc.RootElement);
+                ProcessMessage(conn, doc.RootElement);
             }
         }
         catch (OperationCanceledException) { }
         catch (Exception ex)
         {
-            LastError = ex.Message;
+            if (ReferenceEquals(_conn, conn)) LastError = ex.Message;
         }
         finally
         {
-            var wasIdentified = _isIdentified;
-            _isIdentified = false;
-            if (wasIdentified)
+            var wasReady = conn.Ready;
+            conn.Ready = false;
+            conn.Identified.TrySetResult(false);
+            // Only the connection in use reports a drop; a replaced one ends quietly
+            if (wasReady && ReferenceEquals(_conn, conn))
             {
+                Drop();
                 ConnectionChanged?.Invoke(false);
+                try { _retryNow.Release(); } catch (SemaphoreFullException) { }
             }
         }
     }
 
-    private void ProcessMessage(JsonElement root)
+    private void ProcessMessage(Connection conn, JsonElement root)
     {
         if (!root.TryGetProperty("op", out var opElem)) return;
         var op = opElem.GetInt32();
@@ -207,11 +367,16 @@ public sealed class ObsWebSocketClient : IAsyncDisposable
         switch (op)
         {
             case 0: // Hello
-                HandleHello(root.GetProperty("d"));
+                HandleHello(conn, root.GetProperty("d"));
                 break;
 
             case 2: // Identified
-                _isIdentified = true;
+                conn.Ready = true;
+                conn.Identified.TrySetResult(true);
+                break;
+
+            case 5: // Event
+                HandleEvent(root.GetProperty("d"));
                 break;
 
             case 7: // RequestResponse
@@ -220,7 +385,29 @@ public sealed class ObsWebSocketClient : IAsyncDisposable
         }
     }
 
-    private void HandleHello(JsonElement d)
+    private void HandleEvent(JsonElement d)
+    {
+        if (!d.TryGetProperty("eventType", out var type) || !d.TryGetProperty("eventData", out var data)) return;
+        if (type.GetString() == "InputMuteStateChanged")
+        {
+            // Not awaited: checking asks OBS, and the answer arrives on this same loop
+            if (data.TryGetProperty("inputName", out var input) && input.GetString() is { } name) _ = Task.Run(() => _mutes.CheckAsync(name));
+            return;
+        }
+        if (type.GetString() != "StreamStateChanged" || !data.TryGetProperty("outputState", out var state)) return;
+        switch (state.GetString())
+        {
+            case "OBS_WEBSOCKET_OUTPUT_STARTED":
+                if (Stream.Live != true) SetStream(new ObsStreamState(true, DateTimeOffset.UtcNow, Fresh: true));
+                break;
+            case "OBS_WEBSOCKET_OUTPUT_STOPPED":
+                SetStream(new ObsStreamState(false));
+                break;
+            // STARTING may still fail, and RECONNECTING / RECONNECTED are the same stream
+        }
+    }
+
+    private void HandleHello(Connection conn, JsonElement d)
     {
         string? authString = null;
 
@@ -232,7 +419,7 @@ public sealed class ObsWebSocketClient : IAsyncDisposable
             var salt = saltElem.GetString() ?? string.Empty;
 
             using var sha = SHA256.Create();
-            var secretBytes = Encoding.UTF8.GetBytes(_password + salt);
+            var secretBytes = Encoding.UTF8.GetBytes(conn.Password + salt);
             var secretHash = Convert.ToBase64String(sha.ComputeHash(secretBytes));
             var authBytes = Encoding.UTF8.GetBytes(secretHash + challenge);
             authString = Convert.ToBase64String(sha.ComputeHash(authBytes));
@@ -241,7 +428,7 @@ public sealed class ObsWebSocketClient : IAsyncDisposable
         var identifyData = new JsonObject
         {
             ["rpcVersion"] = 1,
-            ["eventSubscriptions"] = 33 // General + Inputs
+            ["eventSubscriptions"] = GeneralEvents | InputEvents | OutputEvents
         };
 
         if (authString != null)
@@ -255,7 +442,7 @@ public sealed class ObsWebSocketClient : IAsyncDisposable
             ["d"] = identifyData
         };
 
-        _ = SendJsonAsync(payload);
+        _ = SendJsonAsync(conn, payload);
     }
 
     private void HandleRequestResponse(JsonElement d)
@@ -276,19 +463,22 @@ public sealed class ObsWebSocketClient : IAsyncDisposable
         }
     }
 
-    private async Task<bool> SendJsonAsync(JsonObject json, CancellationToken ct = default)
+    private static async Task<bool> SendJsonAsync(Connection? conn, JsonObject json, CancellationToken ct = default)
     {
-        ClientWebSocket? ws;
-        lock (_lock)
-        {
-            ws = _ws;
-        }
-
-        if (ws == null || ws.State != WebSocketState.Open) return false;
+        if (conn is null || conn.Ws.State != WebSocketState.Open) return false;
 
         var bytes = Encoding.UTF8.GetBytes(json.ToJsonString());
-        await ws.SendAsync(bytes, WebSocketMessageType.Text, true, ct).ConfigureAwait(false);
-        return true;
+        // A socket allows one send at a time
+        await conn.SendGate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            await conn.Ws.SendAsync(bytes, WebSocketMessageType.Text, true, ct).ConfigureAwait(false);
+            return true;
+        }
+        finally
+        {
+            conn.SendGate.Release();
+        }
     }
 
     public async Task<JsonElement?> SendRequestAsync(string requestType, JsonObject? requestData = null, CancellationToken ct = default)
@@ -319,7 +509,7 @@ public sealed class ObsWebSocketClient : IAsyncDisposable
 
         try
         {
-            var sent = await SendJsonAsync(req, linkedCts.Token).ConfigureAwait(false);
+            var sent = await SendJsonAsync(_conn, req, linkedCts.Token).ConfigureAwait(false);
             if (!sent)
             {
                 lock (_lock) { _pendingRequests.Remove(reqId); }
@@ -357,7 +547,7 @@ public sealed class ObsWebSocketClient : IAsyncDisposable
                     var sourceName = prop.Value.ValueKind == JsonValueKind.String ? prop.Value.GetString() : null;
                     if (!string.IsNullOrWhiteSpace(sourceName) && seenNames.Add(sourceName))
                     {
-                        var isMuted = await GetInputMuteSafeAsync(sourceName, ct).ConfigureAwait(false);
+                        var isMuted = await GetInputMuteAsync(sourceName, ct).ConfigureAwait(false) ?? false;
                         var kind = prop.Name.StartsWith("mic", StringComparison.OrdinalIgnoreCase) ? "wasapi_input_capture" : "wasapi_output_capture";
                         result.Add(new ObsAudioSourceInfo(sourceName, kind, isMuted));
                     }
@@ -394,7 +584,7 @@ public sealed class ObsWebSocketClient : IAsyncDisposable
 
                     if (!hasAudioCap && !isAudioKind) continue;
 
-                    var isMuted = await GetInputMuteSafeAsync(name, ct).ConfigureAwait(false);
+                    var isMuted = await GetInputMuteAsync(name, ct).ConfigureAwait(false) ?? false;
                     seenNames.Add(name);
                     result.Add(new ObsAudioSourceInfo(name, kind ?? "wasapi_input_capture", isMuted));
                 }
@@ -408,21 +598,20 @@ public sealed class ObsWebSocketClient : IAsyncDisposable
         return result;
     }
 
-    private async Task<bool> GetInputMuteSafeAsync(string inputName, CancellationToken ct)
+    /// <summary>Null when OBS did not answer or has no such source.</summary>
+    private async Task<bool?> GetInputMuteAsync(string inputName, CancellationToken ct = default)
     {
         try
         {
-            var muteData = new JsonObject { ["inputName"] = inputName };
-            var muteRes = await SendRequestAsync("GetInputMute", muteData, ct).ConfigureAwait(false);
-            if (muteRes != null &&
-                muteRes.Value.TryGetProperty("responseData", out var md) &&
-                md.TryGetProperty("inputMuted", out var im))
+            var res = await SendRequestAsync("GetInputMute", new JsonObject { ["inputName"] = inputName }, ct).ConfigureAwait(false);
+            if (res is { } r && r.TryGetProperty("responseData", out var data) && data.ValueKind == JsonValueKind.Object &&
+                data.TryGetProperty("inputMuted", out var muted))
             {
-                return im.GetBoolean();
+                return muted.GetBoolean();
             }
         }
         catch { }
-        return false;
+        return null;
     }
 
     public async Task<bool> SetInputMuteAsync(string inputName, bool mute, CancellationToken ct = default)
@@ -447,37 +636,36 @@ public sealed class ObsWebSocketClient : IAsyncDisposable
         return false;
     }
 
-    public async Task<bool> MuteInputForDurationAsync(string inputName, int durationSeconds, CancellationToken ct = default)
+    /// <summary>
+    /// Mutes a source for a while. A source the streamer already muted is left alone, and only mutes made here are undone.
+    /// </summary>
+    public async Task<MuteResult> MuteInputForDurationAsync(string inputName, int durationSeconds)
     {
-        if (!IsConnected || string.IsNullOrWhiteSpace(inputName)) return false;
-        var dur = Math.Max(1, durationSeconds);
-
-        var muted = await SetInputMuteAsync(inputName, true, ct).ConfigureAwait(false);
-        if (!muted) return false;
-
-        LogMessage?.Invoke($"[OBS] Source '{inputName}' muted for {dur}s.");
-
-        _ = Task.Run(async () =>
+        if (!IsConnected || string.IsNullOrWhiteSpace(inputName)) return MuteResult.Failed;
+        var result = await _mutes.MuteAsync(inputName, durationSeconds).ConfigureAwait(false);
+        LogMessage?.Invoke(result switch
         {
-            try
-            {
-                await Task.Delay(TimeSpan.FromSeconds(dur), ct).ConfigureAwait(false);
-                await SetInputMuteAsync(inputName, false, CancellationToken.None).ConfigureAwait(false);
-                LogMessage?.Invoke($"[OBS] Source '{inputName}' unmuted after {dur}s.");
-            }
-            catch (Exception ex)
-            {
-                LogMessage?.Invoke($"[OBS] Error during unmuting '{inputName}': {ex.Message}");
-            }
+            MuteResult.Muted => $"[OBS] Source '{inputName}' muted for {durationSeconds}s.",
+            MuteResult.AlreadyMuted => $"[OBS] Source '{inputName}' was already muted, so it was left alone and stays muted.",
+            _ => $"[OBS] Source '{inputName}' could not be muted. Is it still in OBS under this name?",
         });
-
-        return true;
+        return result;
     }
 
-    public ValueTask DisposeAsync()
+    /// <summary>Ends the mutes made here, before OBS can no longer be reached.</summary>
+    public async Task ReleaseMutesAsync()
     {
+        if (!IsConnected) return;
+        try { await _mutes.ReleaseAllAsync().WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false); }
+        catch (TimeoutException) { }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        SetAutoConnect(false);
+        await ReleaseMutesAsync().ConfigureAwait(false);
+        _mutes.Dispose();
         _disposed = true;
-        DisconnectInternal();
-        return ValueTask.CompletedTask;
+        Drop();
     }
 }

@@ -21,6 +21,7 @@ export type ClipRequestMessageKind =
   | 'channelNotAllowed'
   | 'queueFull'
   | 'userLimit'
+  | 'notAllowed'
   | 'cooldown'
   | 'duplicate';
 
@@ -35,6 +36,7 @@ export const CLIP_REQUEST_MESSAGE_KINDS: readonly ClipRequestMessageKind[] = [
   'channelNotAllowed',
   'queueFull',
   'userLimit',
+  'notAllowed',
   'cooldown',
   'duplicate',
 ];
@@ -43,6 +45,9 @@ export const CLIP_REQUEST_MESSAGE_KINDS: readonly ClipRequestMessageKind[] = [
 export type ClipRequestRejection = Exclude<ClipRequestMessageKind, 'queued' | 'playing'>;
 
 export type ClipRequestChannels = 'any' | 'own';
+
+export type ClipRequestRole = 'subscriber' | 'vip' | 'moderator';
+export const CLIP_REQUEST_ROLES: readonly ClipRequestRole[] = ['subscriber', 'vip', 'moderator'];
 
 export const DEFAULT_CLIP_REQUEST_COMMAND = '!clipreq';
 export const DEFAULT_CLIP_REQUEST_INPUT = '{input}';
@@ -67,7 +72,7 @@ export const CLIP_REQUEST_SAFETY_MARGIN_MS = 15_000;
 /** Gap between two clips, so the leaving animation of one does not cut into the next. */
 export const CLIP_REQUEST_GAP_MS = 600;
 
-/** Chat messages. Tokens: {username} {title} {position} {channel} {seconds} {max}. Empty = post nothing. */
+/** Chat messages. Tokens: {username} {title} {position} {channel} {seconds} {max} {roles}. Empty = post nothing. */
 export const DEFAULT_CLIP_REQUEST_MESSAGES: Record<'en' | 'ar', Record<ClipRequestMessageKind, string>> = {
   en: {
     queued: '@{username} your clip "{title}" is #{position} in line.',
@@ -79,6 +84,7 @@ export const DEFAULT_CLIP_REQUEST_MESSAGES: Record<'en' | 'ar', Record<ClipReque
     channelNotAllowed: '@{username} clips from {channel} are not allowed here.',
     queueFull: '@{username} the clip queue is full ({max}). Try again later.',
     userLimit: '@{username} you already have {max} clips in the queue.',
+    notAllowed: '@{username} clip requests are only for: {roles}.',
     cooldown: '@{username} please wait {seconds}s before you request another clip.',
     duplicate: '@{username} that clip is already in the queue.',
   },
@@ -92,6 +98,7 @@ export const DEFAULT_CLIP_REQUEST_MESSAGES: Record<'en' | 'ar', Record<ClipReque
     channelNotAllowed: '@{username} كليبات قناة {channel} غير مسموحة هنا.',
     queueFull: '@{username} قائمة الكليبات ممتلئة ({max}). حاول لاحقاً.',
     userLimit: '@{username} لديك بالفعل {max} من الكليبات في القائمة.',
+    notAllowed: '@{username} طلب الكليبات متاح فقط لـ: {roles}.',
     cooldown: '@{username} انتظر {seconds} ثانية قبل أن تطلب كليباً آخر.',
     duplicate: '@{username} هذا الكليب موجود في القائمة بالفعل.',
   },
@@ -118,6 +125,8 @@ export interface ClipRequestLook {
 
 export interface ClipRequestSettings extends ClipRequestLook {
   input: string;
+  /** null = everyone. */
+  allowedRoles: ClipRequestRole[] | null;
   maxQueue: number;
   /** 0 = no limit. */
   maxPerUser: number;
@@ -156,6 +165,7 @@ export function clipRequestSettings(config: ClipRequestConfig | undefined, lang:
   const c = config ?? {};
   return {
     input: c.input?.trim() || DEFAULT_CLIP_REQUEST_INPUT,
+    allowedRoles: Array.isArray(c.allowedRoles) ? CLIP_REQUEST_ROLES.filter((role) => c.allowedRoles!.includes(role)) : null,
     maxQueue: clampInt(c.maxQueue, 1, MAX_CLIP_REQUEST_MAX_QUEUE, DEFAULT_CLIP_REQUEST_MAX_QUEUE),
     maxPerUser: clampInt(c.maxPerUser, 0, MAX_CLIP_REQUEST_MAX_PER_USER, DEFAULT_CLIP_REQUEST_MAX_PER_USER),
     maxSeconds: clampInt(c.maxSeconds, MIN_CLIP_REQUEST_SECONDS, MAX_CLIP_REQUEST_SECONDS, DEFAULT_CLIP_REQUEST_SECONDS),
@@ -192,9 +202,10 @@ export interface ClipMessageValues {
   seconds?: number;
   max?: number;
   creator?: string;
+  roles?: string;
 }
 
-/** Fills {username} {title} {position} {channel} {seconds} {max} {creator}. Unknown values become empty. */
+/** Fills {username} {title} {position} {channel} {seconds} {max} {creator} {roles}. Unknown values become empty. */
 export function fillClipRequestMessage(template: string, values: ClipMessageValues): string {
   const map: Record<string, string> = {
     username: values.username,
@@ -204,8 +215,9 @@ export function fillClipRequestMessage(template: string, values: ClipMessageValu
     seconds: values.seconds != null ? String(values.seconds) : '',
     max: values.max != null ? String(values.max) : '',
     creator: values.creator ?? '',
+    roles: values.roles ?? '',
   };
-  return template.replace(/\{(username|title|position|channel|seconds|max|creator)\}/gi, (_, key: string) => map[key.toLowerCase()]);
+  return template.replace(/\{(username|title|position|channel|seconds|max|creator|roles)\}/gi, (_, key: string) => map[key.toLowerCase()]);
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -268,6 +280,8 @@ export const EMPTY_CLIP_QUEUE: ClipQueueState = { queue: [], playing: null, paus
 export interface ClipRequester {
   login: string;
   isMod?: boolean;
+  isVip?: boolean;
+  isSubscriber?: boolean;
   isBroadcaster?: boolean;
 }
 
@@ -282,6 +296,13 @@ export const EMPTY_CLIP_COOLDOWNS: ClipCooldowns = { lastAny: null, byUser: {} }
 export type ClipRuleResult = { ok: true } | { ok: false; reason: ClipRequestRejection; seconds?: number; max?: number };
 
 const OK: ClipRuleResult = { ok: true };
+
+/** May this viewer request at all? The streamer always may. */
+export function mayRequestClip(settings: Pick<ClipRequestSettings, 'allowedRoles'>, who: ClipRequester): boolean {
+  const roles = settings.allowedRoles;
+  if (roles === null || who.isBroadcaster) return true;
+  return (roles.includes('moderator') && !!who.isMod) || (roles.includes('vip') && !!who.isVip) || (roles.includes('subscriber') && !!who.isSubscriber);
+}
 
 /**
  * Cooldowns, checked before Twitch is asked. Mods and the streamer are never held back. Only accepted requests start a

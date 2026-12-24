@@ -22,6 +22,7 @@ import {
   finishClip,
   isClipChannelBlocked,
   isClipRequestCommand,
+  mayRequestClip,
   matchClipRequestSkip,
   moveClipRequest,
   pauseClipQueue,
@@ -53,6 +54,19 @@ const req = (name, extra = {}) =>
     at: extra.at ?? n,
   });
 const viewer = (login, extra = {}) => ({ login, isMod: false, isBroadcaster: false, ...extra });
+
+test('only the chosen roles may request; the streamer always may', () => {
+  const may = (allowedRoles, who) => mayRequestClip(settings({ allowedRoles }), viewer('amy', who));
+  assert.equal(may(undefined, {}), true, 'commands made before this setting stay open to everyone');
+  assert.equal(may(['subscriber'], {}), false);
+  assert.equal(may(['subscriber'], { isSubscriber: true }), true);
+  assert.equal(may(['subscriber'], { isMod: true }), false, 'exactly the ticked roles, a mod is not a subscriber');
+  assert.equal(may(['vip', 'moderator'], { isMod: true }), true);
+  assert.equal(may(['vip', 'moderator'], { isVip: true }), true);
+  assert.equal(may([], { isMod: true, isVip: true, isSubscriber: true }), false);
+  assert.equal(may([], { isBroadcaster: true }), true);
+  assert.deepEqual(settings({ allowedRoles: ['vip', 'king', 'subscriber'] }).allowedRoles, ['subscriber', 'vip']);
+});
 
 test('settings fill defaults and keep numbers in range', () => {
   const s = settings();

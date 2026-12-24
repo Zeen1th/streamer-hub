@@ -3,6 +3,7 @@ import { Crown, MessageSquareQuote, Pin, Shield, X } from 'lucide-react';
 import { t } from '../../../i18n/translations';
 import { rpc } from '../../../rpc';
 import { Channels } from '../../../rpc/contracts';
+import { sameStream } from '../../../lib/liveTracker';
 import { streamsLeft } from '../../../lib/streamPerks';
 import { usePerksStore } from '../../../store/perksStore';
 import { useSettingsStore } from '../../../store/settingsStore';
@@ -18,11 +19,12 @@ export function StreamPerksSettings() {
   const lang = language === 'ar' ? 'ar' : 'en';
   const perks = usePerksStore((s) => s.perks);
   const liveStream = usePerksStore((s) => s.liveStream);
+  const twitchStream = usePerksStore((s) => s.twitchStream);
   const { setSettings, forgetVip } = usePerksStore.getState();
   const [ending, setEnding] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const first = perks.firstChatter && liveStream !== null && perks.firstChatter.streamStartedAt === liveStream ? perks.firstChatter : null;
+  const first = sameStream(perks.firstChatter?.streamStartedAt, liveStream) ? perks.firstChatter : null;
 
   const endNow = async (login: string) => {
     setEnding(login);
@@ -71,7 +73,7 @@ export function StreamPerksSettings() {
       ) : (
         <ul className="flex flex-col gap-1">
           {perks.timedVips.map((vip) => {
-            const left = streamsLeft(vip, liveStream);
+            const left = streamsLeft(vip, twitchStream);
             return (
               <li key={vip.login} className="setting-row flex min-h-[48px] items-center gap-3 rounded-[6px] border border-white/[0.07] bg-[#2a3036] px-4 py-2">
                 <Crown size={15} className="shrink-0 text-[#e879f9]" aria-hidden />

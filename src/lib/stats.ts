@@ -6,6 +6,8 @@ export type LeaderboardPeriod = 'stream' | 'allTime';
 
 export interface UserStats {
   login: string;
+  /** Twitch's id, which stays the same when a viewer changes their name. Missing until it is known. */
+  userId?: string;
   name: string;
   messages: number;
   duelWins: number;
@@ -90,11 +92,76 @@ export function emptyUser(login: string, name?: string): UserStats {
 
 export type UserPatch = Partial<Pick<UserStats, 'messages' | 'duelWins' | 'duelLosses' | 'gifts' | 'redemptions' | 'clips' | 'firsts' | 'points'>>;
 
+/** Adds every counter of `add` onto `have`. */
+function addCounters(have: UserStats, add: UserStats): void {
+  have.messages += add.messages;
+  have.duelWins += add.duelWins;
+  have.duelLosses += add.duelLosses;
+  have.gifts += add.gifts;
+  have.redemptions += add.redemptions;
+  have.clips = (have.clips ?? 0) + (add.clips ?? 0);
+  have.firsts = (have.firsts ?? 0) + (add.firsts ?? 0);
+  have.points += add.points;
+  have.lastSeen = Math.max(have.lastSeen, add.lastSeen);
+}
+
+/** Puts `entry` under `key`, adding it to what is already there. Mutates `users`. */
+function moveUser(users: UserStatsMap, from: string, key: string): void {
+  const entry = users[from];
+  if (!entry || from === key) return;
+  delete users[from];
+  const there = users[key];
+  if (there) {
+    addCounters(there, entry);
+    there.userId ??= entry.userId;
+  } else {
+    entry.login = key;
+    users[key] = entry;
+  }
+}
+
+/**
+ * Ties a viewer's tally to their Twitch id. When the id is known under another login they changed their name: the scores
+ * move to the new login. A login that belonged to someone else before (Twitch hands old names out again) does not pass
+ * that person's scores on; theirs wait under "#id" until they are seen again. Never creates a viewer. Mutates `users`.
+ * Returns the old login after a name change.
+ */
+export function linkUserId(users: UserStatsMap, userId: string | null | undefined, login: string, name?: string): string | null {
+  const id = userId?.trim();
+  const key = userKey(login);
+  if (!id || !key) return null;
+  const here = users[key];
+  if (here?.userId === id) return null;
+  const from = Object.keys(users).find((k) => users[k].userId === id);
+  if (here?.userId) moveUser(users, key, `#${here.userId}`);
+  if (from !== undefined) moveUser(users, from, key);
+  const entry = users[key];
+  if (!entry) return null;
+  entry.userId = id;
+  if (name?.trim()) entry.name = name.trim().replace(/^@+/, '');
+  return from ?? null;
+}
+
+/** Gives saved viewers without an id the one the app remembers for their login. Mutates `users`. */
+export function fillUserIds(users: UserStatsMap, known: ReadonlyArray<{ userId: string; login: string; lastSeen?: number }>): void {
+  // The latest owner of a login wins
+  const ids = new Map<string, string>();
+  for (const chatter of [...known].sort((a, b) => (a.lastSeen ?? 0) - (b.lastSeen ?? 0))) {
+    if (chatter.userId && chatter.login) ids.set(userKey(chatter.login), chatter.userId);
+  }
+  for (const key of Object.keys(users)) {
+    const id = users[key]?.userId ? undefined : ids.get(key);
+    if (id) linkUserId(users, id, key);
+  }
+}
+
 /** Adds the deltas in `patch` to a viewer's tally, creating the entry when needed. Mutates `users`. */
-export function bumpUser(users: UserStatsMap, login: string, name: string | undefined, patch: UserPatch, now: number): UserStats | null {
+export function bumpUser(users: UserStatsMap, login: string, name: string | undefined, patch: UserPatch, now: number, userId?: string | null): UserStats | null {
   const key = userKey(login);
   if (!key) return null;
+  linkUserId(users, userId, key, name);
   const entry = users[key] ?? (users[key] = emptyUser(key, name));
+  if (userId?.trim()) entry.userId = userId.trim();
   if (name && name.trim()) entry.name = name.trim().replace(/^@+/, '');
   entry.messages += patch.messages ?? 0;
   entry.duelWins += patch.duelWins ?? 0;
@@ -190,20 +257,13 @@ export function pickStatsToKeep(
 /** Adds every counter of `extra` onto `base` (creating viewers that are missing). Mutates `base`. */
 export function mergeUsers(base: UserStatsMap, extra: UserStatsMap): void {
   for (const [key, add] of Object.entries(extra)) {
+    linkUserId(base, add.userId, key, add.name);
     const have = base[key];
     if (!have) {
       base[key] = { ...add };
       continue;
     }
-    have.messages += add.messages;
-    have.duelWins += add.duelWins;
-    have.duelLosses += add.duelLosses;
-    have.gifts += add.gifts;
-    have.redemptions += add.redemptions;
-    have.clips = (have.clips ?? 0) + (add.clips ?? 0);
-    have.firsts = (have.firsts ?? 0) + (add.firsts ?? 0);
-    have.points += add.points;
-    have.lastSeen = Math.max(have.lastSeen, add.lastSeen);
+    addCounters(have, add);
     if (add.name) have.name = add.name;
   }
 }

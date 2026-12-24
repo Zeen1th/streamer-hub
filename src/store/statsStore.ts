@@ -11,12 +11,17 @@ import type {
   TwitchWatchStreakEvent,
 } from '../rpc/contracts';
 import { rpc } from '../rpc';
+import { useChatterStore } from './chatterStore';
 import { useConnectionStore } from './connectionStore';
+import { useLogStore } from './logStore';
+import { usePerksStore } from './perksStore';
 import {
   EMPTY_TOTALS,
   addFeedEvent,
   bumpUser,
+  fillUserIds,
   isIgnoredUser,
+  linkUserId,
   mergeUsers,
   parseStatsSnapshot,
   pickStatsToKeep,
@@ -31,7 +36,7 @@ import {
   type UserPatch,
   type UserStatsMap,
 } from '../lib/stats';
-import type { FirstCandidate } from '../lib/firstChatter';
+import type { FirstCandidate, StreamClock } from '../lib/firstChatter';
 import { createStreamCredit, type StreamCreditIdentity } from '../lib/streamCredit';
 import { publishEmptyBoard, publishFirstBoard } from '../lib/firstBoardPublisher';
 
@@ -60,18 +65,18 @@ interface StatsState {
    * (not connected yet, or Twitch could not be asked) everything is counted as before.
    */
   streamLive: 'unknown' | 'live' | 'offline';
-  /** Twitch said live or offline. A new live stream starts a fresh "this stream", and the on-air clock follows Twitch's start time. */
-  setStreamStatus(status: 'unknown' | 'live' | 'offline', startedAt?: number): void;
+  /** The channel went live or offline (OBS or Twitch, see liveTracker.ts). A new stream starts a fresh "this stream". */
+  setStreamStatus(status: 'unknown' | 'live' | 'offline', startedAt?: number, clock?: StreamClock): void;
   /** When the app's chat connection came up (null when it is down), so a stream started mid-session credits nobody. */
   watchingSince: number | null;
   markWatching(at: number | null): void;
-  /** The Twitch start time of the stream whose first chatter was already credited. */
+  /** The start time of the stream whose first chatter was already credited. */
   firstStreamAt: number | null;
-  /** Twitch's started_at for the stream that is live now (null when not live); the stream identity. */
+  /** Start of the stream that is live now (null when not live); the stream identity. */
   liveStartedAt: number | null;
   /** Every chat line, even while the app still believes the channel is offline, so the real first can be elected later. */
-  observeChat(message: Pick<ChatMessage, 'username' | 'displayName' | 'userLogin' | 'id' | 'isSelf' | 'isBroadcaster' | 'sentAtMs'>): void;
-  recordMessage(message: Pick<ChatMessage, 'username' | 'displayName' | 'userLogin'> & { id?: string; isSelf?: boolean }): void;
+  observeChat(message: Pick<ChatMessage, 'username' | 'displayName' | 'userLogin' | 'userId' | 'id' | 'isSelf' | 'isBroadcaster' | 'sentAtMs'>): void;
+  recordMessage(message: Pick<ChatMessage, 'username' | 'displayName' | 'userLogin'> & { userId?: string; id?: string; isSelf?: boolean }): void;
   recordFollow(event: TwitchFollowEvent): void;
   recordRaid(event: TwitchRaidEvent): void;
   recordGift(event: TwitchGiftEvent): void;
@@ -80,7 +85,7 @@ interface StatsState {
   recordSub(event: TwitchSubEvent): void;
   recordCheer(event: TwitchCheerEvent): void;
   /** A viewer made a clip with the clip command. Returns how many clips they have made in total (all time). */
-  recordClip(clip: { login: string; name?: string; url: string }): number;
+  recordClip(clip: { login: string; userId?: string; name?: string; url: string }): number;
   recordDuel(result: { winner: string; loser: string; kind: 'win' | 'no_winner' }): void;
   /** Starts a fresh "this stream" without touching all-time totals. */
   newStream(): void;
@@ -194,7 +199,18 @@ function scheduleSave(read: () => StatsState) {
   }, SAVE_DELAY_MS);
 }
 
-const initial = load(Date.now());
+/**
+ * Ties saved scores to Twitch ids using the chatters the app remembers, so a viewer who changes their name keeps them.
+ * Runs before any chat arrives: the remembered login is replaced by the new one as soon as a renamed viewer talks.
+ */
+function withUserIds<T extends { allTime: UserStatsMap; session: SessionData }>(stats: T): T {
+  const known = useChatterStore.getState().getAllChatters();
+  fillUserIds(stats.allTime, known);
+  fillUserIds(stats.session.users, known);
+  return stats;
+}
+
+const initial = withUserIds(load(Date.now()));
 /** What the page storage held at start, for choosing between it and the host copy. */
 const localAtStart = { allTime: { ...initial.allTime }, lastActivity: initial.lastActivity };
 
@@ -213,6 +229,21 @@ const isNotViewer = (login: string) => {
 };
 
 export const useStatsStore = create<StatsState>((set, get) => {
+  /** Ties the scores to the viewer's Twitch id; after a name change they, and the viewer's perks, move to the new name. */
+  const identify = (userId: string | null | undefined, login: string, name?: string) => {
+    const s = get();
+    const shown = name?.trim() || login;
+    const before = linkUserId(s.allTime, userId, login, name);
+    const inSession = linkUserId(s.session.users, userId, login, name);
+    const from = before ?? inSession;
+    if (!from) return;
+    set({ rev: s.rev + 1 });
+    scheduleSave(get);
+    useLogStore.getState().add({ kind: 'system', message: `${from.startsWith('#') ? 'A viewer' : from} is now ${shown} on Twitch: their scores moved to the new name.` });
+    if (!from.startsWith('#')) usePerksStore.getState().renameViewer(from, login, shown);
+    if (s.allTime[userKey(login)]?.firsts) publishFirstBoard(s.allTime);
+  };
+
   /** Applies one change to both the stream and all-time tallies, then notifies subscribers. */
   const apply = (
     login: string,
@@ -220,12 +251,14 @@ export const useStatsStore = create<StatsState>((set, get) => {
     patch: UserPatch,
     totals: Partial<StreamTotals>,
     feed?: Omit<FeedEvent, 'id'>,
+    userId?: string | null,
   ) => {
     const now = Date.now();
+    if (login) identify(userId, login, name);
     const s = get();
     if (login) {
-      bumpUser(s.allTime, login, name, patch, now);
-      bumpUser(s.session.users, login, name, patch, now);
+      bumpUser(s.allTime, login, name, patch, now, userId);
+      bumpUser(s.session.users, login, name, patch, now, userId);
       if (Object.keys(s.allTime).length > MAX_ALL_TIME_USERS + 200) pruneUsers(s.allTime, MAX_ALL_TIME_USERS);
     }
     for (const key of Object.keys(totals) as (keyof StreamTotals)[]) {
@@ -239,8 +272,8 @@ export const useStatsStore = create<StatsState>((set, get) => {
   const creditFirst = (candidate: FirstCandidate, startedAt: number) => {
     const s = get();
     const now = Date.now();
-    bumpUser(s.allTime, candidate.login, candidate.name, { firsts: 1 }, now);
-    bumpUser(s.session.users, candidate.login, candidate.name, { firsts: 1 }, now);
+    bumpUser(s.allTime, candidate.login, candidate.name, { firsts: 1 }, now, candidate.userId);
+    bumpUser(s.session.users, candidate.login, candidate.name, { firsts: 1 }, now, candidate.userId);
     streamCredit.credit(startedAt);
     set({ firstStreamAt: startedAt, rev: s.rev + 1 });
     scheduleSave(get);
@@ -264,7 +297,7 @@ export const useStatsStore = create<StatsState>((set, get) => {
       set({ watchingSince: at });
     },
 
-    setStreamStatus: (status, startedAt) => {
+    setStreamStatus: (status, startedAt, clock = 'twitch') => {
       const s = get();
       if (status !== 'live') {
         streamCredit.leaveLive();
@@ -272,8 +305,9 @@ export const useStatsStore = create<StatsState>((set, get) => {
         return;
       }
       const start = startedAt && startedAt > 0 ? startedAt : s.session.startedAt;
+      if (s.streamLive === 'live' && s.liveStartedAt === start && s.session.startedAt === start) return;
       const { session } = sessionForLiveStream(s.session, start);
-      streamCredit.enterLive(start);
+      streamCredit.enterLive(start, clock);
       set({ streamLive: 'live', liveStartedAt: start, session, rev: s.rev + 1 });
       scheduleSave(get);
       const candidate = streamCredit.elect(Date.now());
@@ -291,20 +325,21 @@ export const useStatsStore = create<StatsState>((set, get) => {
       if (isNotViewer(login)) return;
       const now = Date.now();
       recordMinute(get().minutes, now);
-      apply(login, message.displayName || message.username, { messages: 1 }, { messages: 1 });
+      apply(login, message.displayName || message.username, { messages: 1 }, { messages: 1 }, undefined, message.userId);
     },
 
     observeChat: (message) => {
       const login = message.userLogin || message.username;
       if (!login || message.isSelf || message.id?.startsWith('self-') || isNotViewer(login)) return;
       const name = (message.displayName || message.username || login).trim();
-      const candidate = streamCredit.observe({ login: userKey(login), name, sentAt: message.sentAtMs ?? Date.now() }, Date.now());
+      identify(message.userId, login, name);
+      const candidate = streamCredit.observe({ login: userKey(login), userId: message.userId, name, sentAt: message.sentAtMs ?? Date.now(), arrivedAt: Date.now() }, Date.now());
       if (candidate && creditIdentity.liveStartedAt !== null) creditFirst(candidate, creditIdentity.liveStartedAt);
     },
 
     recordFollow: (event) => {
       if (get().streamLive === 'offline') return;
-      apply(event.userLogin, event.userName, {}, { follows: 1 }, { kind: 'follow', at: Date.now(), who: event.userName || event.userLogin, detail: '' });
+      apply(event.userLogin, event.userName, {}, { follows: 1 }, { kind: 'follow', at: Date.now(), who: event.userName || event.userLogin, detail: '' }, event.userId);
     },
 
     recordRaid: (event) => {
@@ -324,7 +359,7 @@ export const useStatsStore = create<StatsState>((set, get) => {
       const count = Math.max(1, event.count || 1);
       const who = event.anonymous ? 'Anonymous' : event.gifterName || event.gifterLogin;
       const gifter = event.anonymous || isNotViewer(event.gifterLogin) ? '' : event.gifterLogin;
-      apply(gifter, who, { gifts: count }, { gifts: count }, { kind: 'gift', at: Date.now(), who, detail: String(count) });
+      apply(gifter, who, { gifts: count }, { gifts: count }, { kind: 'gift', at: Date.now(), who, detail: String(count) }, event.gifterId);
     },
 
     recordRedemption: (event) => {
@@ -337,6 +372,7 @@ export const useStatsStore = create<StatsState>((set, get) => {
         { redemptions: 1, points: event.rewardCost ?? 0 },
         { redemptions: 1 },
         { kind: 'redeem', at: Date.now(), who: event.userName || event.userLogin, detail: event.rewardTitle },
+        event.userId,
       );
     },
 
@@ -379,13 +415,14 @@ export const useStatsStore = create<StatsState>((set, get) => {
       scheduleSave(get);
     },
 
-    recordClip: ({ login, name, url }) => {
+    recordClip: ({ login, userId, name, url }) => {
       const now = Date.now();
+      if (!isNotViewer(login)) identify(userId, login, name);
       const s = get();
       // A clip the streamer makes themself is not credited to anyone
       const credited = isNotViewer(login) ? null : login;
-      const entry = credited ? bumpUser(s.allTime, credited, name, { clips: 1 }, now) : null;
-      if (credited) bumpUser(s.session.users, credited, name, { clips: 1 }, now);
+      const entry = credited ? bumpUser(s.allTime, credited, name, { clips: 1 }, now, userId) : null;
+      if (credited) bumpUser(s.session.users, credited, name, { clips: 1 }, now, userId);
       if (!credited) {
         // The streamer's own clip is not viewer activity: it stays off the Home totals and feed
         scheduleSave(get);
@@ -444,6 +481,7 @@ function keepBeforeReset(s: StatsState) {
 
 /** Replaces the live stats with `next`, in the store, the page storage and the host copy. */
 function adopt(next: Persisted) {
+  withUserIds(next);
   // A restored copy must not re-credit the stream that is live now
   streamCredit.clearBuffer();
   creditIdentity.firstStreamAt = next.firstStreamAt ?? null;

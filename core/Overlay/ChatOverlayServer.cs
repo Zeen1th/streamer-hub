@@ -72,8 +72,8 @@ public sealed class ChatOverlayServer : IDisposable, IAsyncDisposable
     private bool _connected;
     private bool _tiktokLive;
     private string _lang = "en";
-    private bool _previewEnabled;
-    private IReadOnlyList<ChatMessage>? _previewMessages;
+    /// <summary>Pages showing sample messages right now, by <see cref="PreviewKey"/>. Each overlay has its own.</summary>
+    private readonly Dictionary<string, IReadOnlyList<ChatMessage>?> _previews = new(StringComparer.OrdinalIgnoreCase);
     private PollState _activePoll = new();
     private int _disposed;
 
@@ -413,14 +413,24 @@ public sealed class ChatOverlayServer : IDisposable, IAsyncDisposable
         }
     }
 
+    private static string PreviewKey(string target, string? overlayId) =>
+        string.Equals(target, "overlay", StringComparison.OrdinalIgnoreCase)
+            ? "overlay:" + (string.IsNullOrWhiteSpace(overlayId) ? "default" : overlayId.Trim())
+            : target;
+
+    private void RememberPreview(string key, bool enabled, IReadOnlyList<ChatMessage>? sampleMessages)
+    {
+        lock (_stateLock)
+        {
+            if (enabled) _previews[key] = sampleMessages;
+            else _previews.Remove(key);
+        }
+    }
+
     public async Task SetOverlayPreviewAsync(string overlayId, bool enabled, IReadOnlyList<ChatMessage>? sampleMessages = null, CancellationToken cancellationToken = default)
     {
         var id = string.IsNullOrWhiteSpace(overlayId) ? "default" : overlayId.Trim();
-        lock (_stateLock)
-        {
-            _previewEnabled = enabled;
-            _previewMessages = sampleMessages;
-        }
+        RememberPreview(PreviewKey("overlay", id), enabled, sampleMessages);
         await BroadcastToOverlayAsync(id, ChatOverlayProtocol.Preview(enabled, sampleMessages), cancellationToken).ConfigureAwait(false);
     }
 
@@ -429,11 +439,12 @@ public sealed class ChatOverlayServer : IDisposable, IAsyncDisposable
 
     public async Task SetPreviewAsync(bool enabled, IReadOnlyList<ChatMessage>? sampleMessages, string target, CancellationToken cancellationToken = default)
     {
-        lock (_stateLock)
+        if (string.Equals(target, "overlay", StringComparison.OrdinalIgnoreCase))
         {
-            _previewEnabled = enabled;
-            _previewMessages = sampleMessages;
+            await SetOverlayPreviewAsync("default", enabled, sampleMessages, cancellationToken).ConfigureAwait(false);
+            return;
         }
+        RememberPreview(PreviewKey(target, null), enabled, sampleMessages);
         await BroadcastAsync(ChatOverlayProtocol.Preview(enabled, sampleMessages), target, cancellationToken).ConfigureAwait(false);
     }
 
@@ -742,9 +753,12 @@ public sealed class ChatOverlayServer : IDisposable, IAsyncDisposable
                         await client.SendAsync(ChatOverlayProtocol.Gift(gift), cancellationToken).ConfigureAwait(false);
                     }
                 }
-                if (_previewEnabled)
+                bool preview;
+                IReadOnlyList<ChatMessage>? samples;
+                lock (_stateLock) preview = _previews.TryGetValue(PreviewKey(target, overlayId), out samples);
+                if (preview)
                 {
-                    await client.SendAsync(ChatOverlayProtocol.Preview(true, _previewMessages), cancellationToken).ConfigureAwait(false);
+                    await client.SendAsync(ChatOverlayProtocol.Preview(true, samples), cancellationToken).ConfigureAwait(false);
                 }
             }
 

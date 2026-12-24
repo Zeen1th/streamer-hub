@@ -2,6 +2,9 @@ import { create } from 'zustand';
 import type { SequenceStep, VideoEndReason } from '../rpc/contracts';
 import { Channels } from '../rpc/contracts';
 import { rpc } from '../rpc';
+import { t } from '../i18n/translations';
+import { useChatterStore } from './chatterStore';
+import { useConnectionStore } from './connectionStore';
 import { useLogStore } from './logStore';
 import { useSettingsStore } from './settingsStore';
 import type { SequenceExecutionContext } from '../lib/sequenceRunner';
@@ -32,7 +35,9 @@ import {
   type ClipCooldowns,
   type ClipQueueState,
   type ClipRequest,
+  mayRequestClip,
   type ClipRequestMessageKind,
+  type ClipRequester,
   type PlayingClipRequest,
   type TwitchClipDetails,
 } from '../lib/clipRequestQueue';
@@ -126,6 +131,24 @@ async function lookupClip(slug: string): Promise<{ clip?: TwitchClipDetails; err
   }
 }
 
+/**
+ * The viewer's roles. A chat command carries them; a channel point redemption does not, so they come from that viewer's
+ * latest chat line. The text of a redemption is a chat line too and can arrive a moment after it, hence the second look.
+ */
+async function requesterRoles(ctx: SequenceExecutionContext, login: string, needed: boolean): Promise<ClipRequester> {
+  const fromCtx = { login, isMod: ctx.isMod, isVip: ctx.isVip, isSubscriber: ctx.isSubscriber, isBroadcaster: Boolean(ctx.isBroadcaster) };
+  if (ctx.source === 'chat' || ctx.source === 'test' || !needed) return fromCtx;
+  if (login === useConnectionStore.getState().twitchChannel?.replace(/^#+/, '').toLowerCase()) return { ...fromCtx, isBroadcaster: true };
+  const known = () => {
+    const chatters = useChatterStore.getState().chatters;
+    return (ctx.userId ? chatters[ctx.userId] : undefined) ?? Object.values(chatters).find((c) => c.login === login);
+  };
+  const since = Date.now() - 5_000;
+  if ((known()?.lastSeen ?? 0) < since) await new Promise((resolve) => setTimeout(resolve, 1_500));
+  const chatter = known();
+  return { ...fromCtx, isMod: Boolean(ctx.isMod || chatter?.isMod || chatter?.isLeadMod), isVip: Boolean(chatter?.isVip), isSubscriber: Boolean(chatter?.isSubscriber) };
+}
+
 export const useClipRequestStore = create<ClipRequestState>((set, get) => {
   const armSafetyTimer = (playing: PlayingClipRequest) => {
     if (safetyTimer) clearTimeout(safetyTimer);
@@ -160,7 +183,7 @@ export const useClipRequestStore = create<ClipRequestState>((set, get) => {
       const settings = clipRequestSettings(config, lang);
       const username = ctx.username || ctx.userLogin || 'viewer';
       const login = (ctx.userLogin || ctx.username || 'viewer').toLowerCase();
-      const who = { login, isMod: Boolean(ctx.isMod), isBroadcaster: Boolean(ctx.isBroadcaster) };
+      const who = await requesterRoles(ctx, login, settings.allowedRoles !== null);
       const reply = (kind: ClipRequestMessageKind, values: Omit<Parameters<typeof fillClipRequestMessage>[1], 'username'> = {}): ClipRequestOutcome => ({
         kind,
         message: fillClipRequestMessage(clipRequestMessageTemplate(config, kind, lang), { username, ...values }).trim(),
@@ -169,6 +192,12 @@ export const useClipRequestStore = create<ClipRequestState>((set, get) => {
       });
       // Taken before the Twitch lookup, so a slow answer does not move the viewer down the line
       const requestedAt = Date.now();
+
+      if (!mayRequestClip(settings, who)) {
+        const roles = (settings.allowedRoles ?? []).map((role) => t(lang, `clipreq.role.${role}`)).join(lang === 'ar' ? '، ' : ', ');
+        log('system', `${username} may not request clips (allowed: ${settings.allowedRoles?.join(', ') || 'only the streamer'}).`);
+        return reply('notAllowed', { roles: roles || t(lang, 'clipreq.queue.streamer') });
+      }
 
       const cooldown = checkClipCooldown(get().cooldowns, settings, who, requestedAt);
       if (!cooldown.ok) {

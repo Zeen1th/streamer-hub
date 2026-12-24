@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { Clapperboard, Gem, Gift, Heart, Radio, Rocket, Swords, Flame, Star, Repeat, Sparkles } from 'lucide-react';
+import { Clapperboard, Crown, Flame, Gem, Gift, Heart, Radio, Star, Swords, Ticket, Users } from 'lucide-react';
 import { useStatsStore } from '../../../../store/statsStore';
 import { formatAgo, type FeedEvent, type FeedKind } from '../../../../lib/stats';
 import { useNow } from '../../../../lib/useNow';
@@ -7,17 +7,18 @@ import { cn } from '../../../../lib/cn';
 import { useHomeText, type HomeText } from '../homeText';
 import { WidgetCard, type WidgetProps } from '../WidgetCard';
 
+/** Every event has its own shape and its own colour, so the list can be read without the text. */
 const KIND: Record<FeedKind, { icon: ReactNode; tone: string }> = {
-  follow: { icon: <Heart size={13} />, tone: 'text-rose-300 bg-rose-500/15' },
-  raid: { icon: <Rocket size={13} />, tone: 'text-amber-300 bg-amber-500/15' },
-  gift: { icon: <Gift size={13} />, tone: 'text-fuchsia-300 bg-fuchsia-500/15' },
-  sub: { icon: <Star size={13} />, tone: 'text-violet-300 bg-violet-500/15' },
-  resub: { icon: <Repeat size={13} />, tone: 'text-violet-300 bg-violet-500/15' },
-  cheer: { icon: <Sparkles size={13} />, tone: 'text-sky-300 bg-sky-500/15' },
-  redeem: { icon: <Gem size={13} />, tone: 'text-cyan-300 bg-cyan-500/15' },
-  duel: { icon: <Swords size={13} />, tone: 'text-orange-300 bg-orange-500/15' },
-  streak: { icon: <Flame size={13} />, tone: 'text-emerald-300 bg-emerald-500/15' },
-  clip: { icon: <Clapperboard size={13} />, tone: 'text-violet-300 bg-violet-500/15' },
+  follow: { icon: <Heart size={16} fill="currentColor" />, tone: 'text-rose-400 bg-rose-500/20' },
+  raid: { icon: <Users size={16} />, tone: 'text-sky-300 bg-sky-500/20' },
+  gift: { icon: <Gift size={16} />, tone: 'text-fuchsia-300 bg-fuchsia-500/20' },
+  sub: { icon: <Star size={16} fill="currentColor" />, tone: 'text-yellow-300 bg-yellow-500/20' },
+  resub: { icon: <Crown size={16} fill="currentColor" />, tone: 'text-amber-400 bg-amber-600/20' },
+  cheer: { icon: <Gem size={16} />, tone: 'text-violet-300 bg-violet-500/20' },
+  redeem: { icon: <Ticket size={16} />, tone: 'text-emerald-300 bg-emerald-500/20' },
+  duel: { icon: <Swords size={16} />, tone: 'text-slate-200 bg-slate-400/20' },
+  streak: { icon: <Flame size={16} fill="currentColor" />, tone: 'text-orange-400 bg-orange-500/20' },
+  clip: { icon: <Clapperboard size={16} />, tone: 'text-cyan-300 bg-cyan-500/20' },
 };
 
 function describe(event: FeedEvent, h: HomeText): string {
@@ -59,7 +60,7 @@ export function FeedWidget({ chrome }: WidgetProps) {
         <ul className={cn('-me-1 space-y-1 overflow-y-auto pe-1', wide ? 'max-h-[320px]' : 'max-h-[250px]')}>
           {feed.slice(0, 30).map((event) => (
             <li key={event.id} className="flex items-center gap-2.5 rounded-[8px] px-1.5 py-1.5 hover:bg-white/[0.04]">
-              <span className={cn('grid size-[26px] shrink-0 place-items-center rounded-[7px]', KIND[event.kind].tone)}>{KIND[event.kind].icon}</span>
+              <span className={cn('grid size-[28px] shrink-0 place-items-center rounded-[7px]', KIND[event.kind].tone)}>{KIND[event.kind].icon}</span>
               <p className="min-w-0 flex-1 truncate text-start text-[12px] text-[#cbd3dc]" dir="ltr">
                 <bdi className="font-semibold text-white">{event.who}</bdi> {describe(event, h)}
               </p>

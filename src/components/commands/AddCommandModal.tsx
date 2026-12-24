@@ -3,7 +3,6 @@ import {
   Bot,
   ChevronRight,
   Layers,
-  ListVideo,
   MessageSquare,
   Sparkles,
   Tally5,
@@ -13,7 +12,7 @@ import { t } from '../../i18n/translations';
 import { Button } from '../ui/Button';
 import { cn } from '../../lib/cn';
 
-export type CommandCreationType = 'counter' | 'reply' | 'ai' | 'sequence' | 'clip_request';
+export type CommandCreationType = 'counter' | 'reply' | 'ai' | 'sequence';
 
 interface AddCommandModalProps {
   isOpen: boolean;
@@ -32,8 +31,6 @@ interface CommandTypeOption {
   iconBoxClass: string;
   hoverBorderClass: string;
   tags: string[];
-  /** Spans both columns (the odd one out at the end of the grid). */
-  wide?: boolean;
 }
 
 const COMMAND_OPTIONS: CommandTypeOption[] = [
@@ -80,18 +77,6 @@ const COMMAND_OPTIONS: CommandTypeOption[] = [
     iconBoxClass: 'bg-[#F59E0B]/15 text-[#FCD34D] border border-[#F59E0B]/30',
     hoverBorderClass: 'hover:border-[#F59E0B]/80 hover:shadow-[0_0_16px_rgba(245,158,11,0.18)]',
     tags: ['!hydrate', 'Delays', 'Timeouts', 'Channel Points'],
-  },
-  {
-    type: 'clip_request',
-    icon: ListVideo,
-    titleKey: 'workspace.addClipRequestTitle',
-    descKey: 'workspace.addClipRequestDesc',
-    categoryBadge: 'Twitch Clips',
-    categoryBadgeClass: 'bg-[#D946EF]/15 text-[#F0ABFC] border border-[#D946EF]/30',
-    iconBoxClass: 'bg-[#D946EF]/15 text-[#F0ABFC] border border-[#D946EF]/30',
-    hoverBorderClass: 'hover:border-[#D946EF]/80 hover:shadow-[0_0_16px_rgba(217,70,239,0.18)]',
-    tags: ['!clipreq', 'Queue', 'OBS'],
-    wide: true,
   },
 ];
 
@@ -186,7 +171,6 @@ export function AddCommandModal({
                   'group relative flex flex-col justify-between rounded-[8px] border border-white/[0.08] bg-[#222A30] p-4 text-start transition-all duration-150 cursor-pointer',
                   'hover:bg-[#28323A] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6366F1]',
                   option.hoverBorderClass,
-                  option.wide && 'sm:col-span-2',
                 )}
               >
                 <div>

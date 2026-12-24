@@ -301,7 +301,9 @@ public sealed record AudioMuteMicPayload(int DurationSeconds);
 public sealed record AudioSpeakTtsPayload(string? Text, string? VoiceName = null, double? Rate = 1.0, double? Pitch = 1.0, double? Volume = 1.0);
 public sealed record OpenFilePayload(string? Filter = null, string? Title = null);
 public sealed record ObsConnectPayload(string? Host = null, int? Port = null, string? Password = null, bool? AutoConnect = null);
-public sealed record ObsMuteSourcePayload(string SourceName, int DurationSeconds);
+public sealed record ObsAutoConnectPayload(bool Enabled);
+/// <summary>StreamerMic: the source is the streamer's own microphone, so the Windows microphone may stand in for it.</summary>
+public sealed record ObsMuteSourcePayload(string SourceName, int DurationSeconds, bool StreamerMic = false);
 
 public sealed record ActionTrigger
 {
@@ -322,8 +324,10 @@ public sealed record ActionTrigger
 
 public sealed record TwitchRaidEvent(string FromUserId, string FromUserName, string FromUserLogin, int Viewers);
 public sealed record TwitchFollowEvent(string UserId, string UserName, string UserLogin, string FollowedAt);
+/// <summary>Twitch says the channel went live (StartedAt is its start time) or offline.</summary>
+public sealed record TwitchStreamLiveEvent(bool Live, string? StartedAt);
 /// <summary>A gifted sub (one) or a gift bundle ("X gifted 5 subs"). Tier is the Twitch plan id: 1000, 2000 or 3000.</summary>
-public sealed record TwitchGiftEvent(string Id, string GifterName, string GifterLogin, bool Anonymous, int Count, string Tier, string? RecipientName, int TotalGifted, string At);
+public sealed record TwitchGiftEvent(string Id, string GifterName, string GifterLogin, bool Anonymous, int Count, string Tier, string? RecipientName, int TotalGifted, string At, string? GifterId = null);
 
 /// <summary>A new sub or a shared resub (USERNOTICE sub / resub). Months is 1 for a new sub.</summary>
 public sealed record TwitchSubEvent(string Id, string UserName, string UserLogin, string Tier, bool IsPrime, int Months, string At);

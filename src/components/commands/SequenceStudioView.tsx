@@ -1191,13 +1191,19 @@ function EditSubActionModal({ step, index, previousSteps, allSequences, currentS
     }
   };
 
+  const [testMuteNote, setTestMuteNote] = useState<'sequence.testMuteAlready' | 'sequence.testMuteFailed' | null>(null);
   const handleTestMicMute = async () => {
     setIsTestMuting(true);
+    setTestMuteNote(null);
     try {
-      await rpc.invoke(Channels.ObsMuteSource, {
+      const res = await rpc.invoke(Channels.ObsMuteSource, {
         sourceName: micMuteSourceName.trim() || undefined,
         durationSeconds: 3,
       });
+      if (res?.alreadyMuted) setTestMuteNote('sequence.testMuteAlready');
+      else if (!res?.ok) setTestMuteNote('sequence.testMuteFailed');
+    } catch {
+      setTestMuteNote('sequence.testMuteFailed');
     } finally {
       setTimeout(() => setIsTestMuting(false), 3000);
     }
@@ -2416,7 +2422,7 @@ function EditSubActionModal({ step, index, previousSteps, allSequences, currentS
                 <div className="flex flex-col gap-2 rounded-md border border-amber-500/30 bg-amber-500/10 p-3 text-[11.5px] text-amber-200">
                   <div className="flex items-start gap-2">
                     <Info size={14} className="mt-0.5 shrink-0 text-amber-400" />
-                    <span>{t(lang, 'sequence.obsDisconnectedNotice')}</span>
+                    <span dir="auto">{t(lang, 'sequence.obsDisconnectedNotice')}</span>
                   </div>
                   <div className="flex items-center gap-2 pt-1 border-t border-amber-500/20">
                     <Button
@@ -2463,17 +2469,20 @@ function EditSubActionModal({ step, index, previousSteps, allSequences, currentS
 
               <div className="flex items-start gap-2 rounded-md border border-rose-500/30 bg-rose-500/10 p-3 text-[11.5px] text-rose-300">
                 <MicOff size={15} className="mt-0.5 shrink-0 text-rose-400" />
-                <span>{t(lang, 'sequence.micMuteNotice')}</span>
+                <span dir="auto">{t(lang, 'sequence.micMuteNotice')}</span>
               </div>
 
-              <div className="flex items-center justify-end">
+              <div className="flex items-center justify-between gap-3">
+                <span role="status" dir="auto" className="min-w-0 flex-1 text-start text-[11.5px] text-zinc-300">
+                  {testMuteNote && t(lang, testMuteNote)}
+                </span>
                 <Button
                   type="button"
                   size="sm"
                   variant="outline"
                   onClick={() => void handleTestMicMute()}
                   disabled={isTestMuting}
-                  className="gap-1.5 text-rose-400 hover:text-rose-300 border-rose-500/30 bg-rose-500/10 hover:bg-rose-500/20"
+                  className="shrink-0 gap-1.5 text-rose-400 hover:text-rose-300 border-rose-500/30 bg-rose-500/10 hover:bg-rose-500/20"
                 >
                   <VolumeX size={13} className={isTestMuting ? 'animate-pulse' : ''} />
                   <span>{isTestMuting ? t(lang, 'sequence.muting') : t(lang, 'sequence.testMicMute')}</span>
@@ -3176,7 +3185,7 @@ function EditSubActionModal({ step, index, previousSteps, allSequences, currentS
                   <div className="flex flex-col gap-2 rounded-md border border-amber-500/30 bg-amber-500/10 p-2.5 text-[11px] text-amber-200">
                     <div className="flex items-start gap-2">
                       <Info size={13} className="mt-0.5 shrink-0 text-amber-400" />
-                      <span>{t(lang, 'sequence.obsDisconnectedNotice')}</span>
+                      <span dir="auto">{t(lang, 'sequence.obsDisconnectedNotice')}</span>
                     </div>
                     <div className="flex items-center gap-2 pt-1 border-t border-amber-500/20">
                       <Button

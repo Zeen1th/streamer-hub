@@ -12,7 +12,6 @@ import {
 } from 'lucide-react';
 import { useSettingsStore } from '../../../store/settingsStore';
 import { t } from '../../../i18n/translations';
-import { Badge } from '../../ui/Badge';
 import { Button } from '../../ui/Button';
 import { Input } from '../../ui/Input';
 import { useChatStore, useChatTarget } from './ChatTargetContext';
@@ -107,24 +106,13 @@ export function ChatOverlayBar() {
       <div className="flex flex-wrap items-center justify-between gap-2.5">
         {/* Left: Active Overlay Page Title & Management Controls */}
         <div className="flex flex-wrap items-center gap-2 min-w-0">
-          <div className="flex items-center gap-1.5 text-accent-text me-1">
-            <Layers size={16} className="shrink-0" />
-            <span className="font-display text-xs font-bold uppercase tracking-[0.06em] text-ink truncate max-w-[220px]" title={activeOverlay?.name}>
-              {activeOverlay?.name || t(lang, 'chat.overlays.title')}
-            </span>
-            {activeOverlay?.isMain && (
-              <Badge tone="primary" className="text-[9px] px-1.5 py-0.5">
-                {t(lang, 'chat.overlays.main')}
-              </Badge>
-            )}
-          </div>
-
           {/* Overlay Switcher Dropdown */}
-          <div className="relative flex items-center gap-1.5">
+          <div className="flex min-w-0 items-center gap-2">
+            <Layers size={16} className="shrink-0 text-accent-text" aria-hidden />
             <select
               value={activeOverlayId}
               onChange={(e) => void store.setActiveOverlay(e.target.value)}
-              className="h-7 rounded-[4px] border border-white/[0.12] bg-surface-3 px-2 py-0.5 text-xs text-ink focus:border-accent focus:outline-none cursor-pointer"
+              className="h-7 max-w-[240px] cursor-pointer truncate rounded-[4px] border border-white/[0.12] bg-surface-3 px-2 py-0.5 text-xs font-semibold text-ink focus:border-accent focus:outline-none"
               aria-label={t(lang, 'chat.overlays.title')}
               title={t(lang, 'chat.overlays.title')}
             >

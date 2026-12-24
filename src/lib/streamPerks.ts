@@ -1,7 +1,10 @@
 // Stream perks: the first chatter of each stream (pinned in Twitch chat, shielded for that stream) and VIPs bought with
-// channel points that last a number of streams. A stream is known by the time Twitch says it started (Helix
-// started_at), so a restart of the app in the middle of a stream keeps the same first chatter and the same count.
+// channel points that last a number of streams. A stream is known by its start time, so a restart of the app in the
+// middle of a stream keeps the same first chatter and the same count. The first chatter follows OBS or Twitch, whichever
+// notices the start first; VIP streams are counted by Twitch's started_at only, so an OBS test never uses one up.
 // Pure and unit tested; perksStore.ts persists it (page storage and a host copy) and talks to Twitch.
+
+import { sameStream } from './liveTracker.ts';
 
 export interface TimedVip {
   /** Lowercase login. */
@@ -130,6 +133,20 @@ export function grantTimedVip(
   return { ...state, updatedAt: now, timedVips: [...state.timedVips.filter((v) => v.login !== key), record] };
 }
 
+/** A viewer changed their Twitch name: the first chatter spot and their timed VIP follow them. */
+export function renameInPerks(state: PerksState, from: string, to: string, displayName: string, now: number): PerksState {
+  const [old, login] = [loginKey(from), loginKey(to)];
+  const first = state.firstChatter?.login === old;
+  if (!old || !login || old === login || (!first && !state.timedVips.some((v) => v.login === old))) return state;
+  const renamed = { login, displayName: displayName.trim() || login };
+  return {
+    ...state,
+    updatedAt: now,
+    firstChatter: first ? { ...state.firstChatter!, ...renamed } : state.firstChatter,
+    timedVips: state.timedVips.filter((v) => v.login !== login || !state.timedVips.some((o) => o.login === old)).map((v) => (v.login === old ? { ...v, ...renamed } : v)),
+  };
+}
+
 export function dropTimedVip(state: PerksState, login: string, now: number): PerksState {
   const key = loginKey(login);
   if (!state.timedVips.some((v) => v.login === key)) return state;
@@ -183,7 +200,7 @@ export function firstChatterFrom(
   ignore: (login: string) => boolean = () => false,
 ): FirstChatter | null {
   if (!state.settings.enabled || liveStream === null) return null;
-  if (state.firstChatter?.streamStartedAt === liveStream) return null;
+  if (sameStream(state.firstChatter?.streamStartedAt, liveStream)) return null;
   if (message.isSelf || message.isBroadcaster || message.id?.startsWith('self-')) return null;
   const login = loginKey(message.userLogin || message.username);
   if (!login || ignore(login)) return null;
@@ -204,7 +221,7 @@ export function isFirstChatterShielded(state: PerksState, login: string, liveStr
     state.settings.shield &&
     liveStream !== null &&
     !!f &&
-    f.streamStartedAt === liveStream &&
+    sameStream(f.streamStartedAt, liveStream) &&
     f.login === loginKey(login)
   );
 }

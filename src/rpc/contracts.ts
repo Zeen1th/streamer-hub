@@ -303,6 +303,7 @@ export interface TwitchGiftEvent {
   id: string;
   gifterName: string;
   gifterLogin: string;
+  gifterId?: string | null;
   anonymous: boolean;
   count: number;
   tier: string;
@@ -362,13 +363,27 @@ export interface ObsAudioSourceInfo {
   muted: boolean;
 }
 
+/** Whether OBS is streaming. live is null (or missing) while OBS is not connected. */
+export interface ObsStreamInfo {
+  live?: boolean | null;
+  /** Epoch milliseconds, on this PC's clock. */
+  startedAt?: number | null;
+  /** The start was seen happening; false when OBS was already streaming on connect. */
+  fresh?: boolean;
+}
+
 export interface ObsWebsocketStatus {
   connected: boolean;
+  /** Why the last attempt failed. */
+  failure?: 'unreachable' | 'wrong_password' | 'server_disabled' | null;
+  stream?: ObsStreamInfo;
   host: string;
   port: number;
   hasPassword: boolean;
   password?: string;
   autoConnect?: boolean;
+  /** Not connected, and trying again every few seconds. */
+  waiting?: boolean;
   error?: string;
 }
 
@@ -1208,6 +1223,7 @@ export const Channels = {
   ObsWebsocketConnect: 'obs/websocket-connect',
   ObsWebsocketDisconnect: 'obs/websocket-disconnect',
   ObsWebsocketAutoDetect: 'obs/websocket-auto-detect',
+  ObsWebsocketSetAutoConnect: 'obs/websocket-set-auto-connect',
   ObsGetAudioSources: 'obs/get-audio-sources',
   ObsMuteSource: 'obs/mute-source',
 } as const;
@@ -1241,6 +1257,10 @@ export const Events = {
   TwitchSub: 'twitch/sub',
   TwitchCheer: 'twitch/cheer',
   ObsWebsocketStatusChanged: 'obs/websocket-status-changed',
+  /** OBS started or stopped streaming, or its connection dropped (live: null). */
+  ObsStreamChanged: 'obs/stream-changed',
+  /** Twitch announced that the channel went live or offline. */
+  TwitchStreamLive: 'twitch/stream-live',
   VotesChanged: 'votes/changed',
   AlertsProgress: 'alerts/progress',
   AlertsCompleted: 'alerts/completed',
@@ -1488,8 +1508,9 @@ export interface HostApi {
   [Channels.ObsWebsocketConnect]: { request: { host?: string; port?: number; password?: string; autoConnect?: boolean }; response: { ok: boolean; error?: string } };
   [Channels.ObsWebsocketDisconnect]: { request: undefined; response: { ok: boolean } };
   [Channels.ObsWebsocketAutoDetect]: { request: undefined; response: ObsAutoDetectResult };
+  [Channels.ObsWebsocketSetAutoConnect]: { request: { enabled: boolean }; response: { ok: boolean } };
   [Channels.ObsGetAudioSources]: { request: undefined; response: { ok: boolean; sources: ObsAudioSourceInfo[]; connected?: boolean; error?: string } };
-  [Channels.ObsMuteSource]: { request: { sourceName?: string; durationSeconds: number }; response: { ok: boolean; error?: string; fallback?: boolean } };
+  [Channels.ObsMuteSource]: { request: { sourceName?: string; durationSeconds: number; streamerMic?: boolean }; response: { ok: boolean; error?: string; fallback?: boolean; alreadyMuted?: boolean } };
 }
 
 export interface ShowOverlayImagePayload {
@@ -1531,6 +1552,8 @@ export type VideoEndReason = 'ended' | 'cutoff' | 'error' | 'stopped';
 export interface ClipRequestConfig {
   /** Where the link comes from. Tokens allowed. Missing = "{input}". */
   input?: string;
+  /** Who may request: viewers with any of these roles. Missing = everyone; empty = only the streamer, who always may. */
+  allowedRoles?: Array<'subscriber' | 'vip' | 'moderator'>;
   /** Most clips waiting at once (1 to 100). */
   maxQueue?: number;
   /** Most clips one viewer can have waiting or on screen (0 = no limit). */
@@ -1781,6 +1804,8 @@ export interface EventMap {
   [Events.TwitchSub]: TwitchSubEvent;
   [Events.TwitchCheer]: TwitchCheerEvent;
   [Events.ObsWebsocketStatusChanged]: { connected: boolean };
+  [Events.ObsStreamChanged]: ObsStreamInfo;
+  [Events.TwitchStreamLive]: { live: boolean; startedAt?: string | null };
   [Events.VotesChanged]: PollState;
   [Events.AlertsProgress]: CompressionProgress;
   [Events.AlertsCompleted]: CompressionResult;

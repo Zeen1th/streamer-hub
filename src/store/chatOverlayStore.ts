@@ -221,32 +221,46 @@ export function createChatOverlayStore(
 ): UseBoundStore<StoreApi<ChatOverlayState>> {
   const deps: ChatOverlayStoreDeps = { ...defaultOverlayDeps, ...customDeps };
 
-  let activeSave: Promise<boolean> | null = null;
-  let queuedSettings: ChatOverlaySettings | null = null;
+  /** Overlays with changes the host does not have yet. */
+  const unsaved = new Set<string>();
+  let saving: Promise<boolean> | null = null;
 
   return create<ChatOverlayState>((set, get) => {
-    const flushSave = async (settingsToSave: ChatOverlaySettings): Promise<boolean> => {
-      queuedSettings = settingsToSave;
-      if (activeSave) {
-        return activeSave;
-      }
+    /** Each overlay goes only to its own place: the main one to the main settings, any other to its own entry. */
+    const saveOne = async (id: string): Promise<boolean> => {
+      const overlay = get().overlays.find((o) => o.id === id);
+      if (!overlay) return true; // deleted meanwhile
+      if (id === 'default' || !deps.saveOverlay) return await deps.saveSettings(overlay.settings);
+      return await deps.saveOverlay(overlay);
+    };
 
+    /** Saves one at a time, always the newest version, so quick edits cannot arrive out of order. */
+    const flushSave = (id: string): Promise<boolean> => {
+      unsaved.add(id);
+      if (saving) return saving;
       set({ saveState: 'saving' });
-      let lastResult = false;
-      while (queuedSettings !== null) {
-        const nextBatch = queuedSettings;
-        queuedSettings = null;
-        try {
-          activeSave = deps.saveSettings(nextBatch);
-          lastResult = await activeSave;
-        } catch {
-          lastResult = false;
-        } finally {
-          activeSave = null;
+      saving = (async () => {
+        let ok = true;
+        while (unsaved.size > 0) {
+          const [next] = unsaved;
+          unsaved.delete(next);
+          try {
+            ok = await saveOne(next);
+          } catch {
+            ok = false;
+          }
         }
-      }
-      set({ saveState: lastResult ? 'saved' : 'error' });
-      return lastResult;
+        saving = null;
+        set({ saveState: ok ? 'saved' : 'error' });
+        return ok;
+      })();
+      return saving;
+    };
+
+    /** The settings on screen and the same overlay's entry in the list always match. */
+    const withActiveSettings = (settings: ChatOverlaySettings) => {
+      const activeId = get().activeOverlayId || 'default';
+      return { settings, overlays: get().overlays.map((o) => (o.id === activeId ? { ...o, settings } : o)) };
     };
 
     return {
@@ -271,7 +285,7 @@ export function createChatOverlayStore(
     hydrate: (settings, overlayUrl) => {
       const normalized = normalizeChatOverlaySettings(settings);
       set({
-        settings: normalized,
+        ...withActiveSettings(normalized),
         overlayUrl: overlayUrl !== undefined ? overlayUrl : get().overlayUrl,
         loadState: 'ready',
         serverState: 'connected',
@@ -443,25 +457,12 @@ export function createChatOverlayStore(
     updateSettings: async (patch) => {
       const current = get().settings;
       const normalized = normalizeChatOverlaySettings(deepMerge(current, patch));
-      const activeId = get().activeOverlayId || 'default';
-      const nextOverlays = get().overlays.map((o) =>
-        o.id === activeId ? { ...o, settings: normalized } : o,
-      );
-      set({ settings: normalized, overlays: nextOverlays });
-      const currentOverlay = nextOverlays.find((o) => o.id === activeId);
-      if (activeId !== 'default' && currentOverlay && deps.saveOverlay) {
-        deps.saveOverlay(currentOverlay).catch(() => {});
-      }
-      await flushSave(normalized);
+      set(withActiveSettings(normalized));
+      await flushSave(get().activeOverlayId || 'default');
     },
 
     saveNow: async () => {
-      const activeId = get().activeOverlayId || 'default';
-      const currentOverlay = get().overlays.find((o) => o.id === activeId);
-      if (activeId !== 'default' && currentOverlay && deps.saveOverlay) {
-        deps.saveOverlay(currentOverlay).catch(() => {});
-      }
-      return await flushSave(get().settings);
+      return await flushSave(get().activeOverlayId || 'default');
     },
 
     load: async () => {
@@ -545,12 +546,14 @@ export function createChatOverlayStore(
     setActiveOverlay: async (id: string) => {
       const target = get().overlays.find((o) => o.id === id);
       if (!target) return;
+      const leaving = get().activeOverlayId || 'default';
+      if (leaving === id && get().overlayUrl) return;
+      // The preview belongs to the overlay it was switched on for
+      if (leaving !== id && get().obsPreviewEnabled) void get().setObsPreviewEnabled(false);
+      // Switched in one go, so an edit made while the address loads goes to the overlay on screen
+      set({ activeOverlayId: id, settings: normalizeChatOverlaySettings(target.settings), overlayUrl: '' });
       const url = await deps.getOverlayUrl(id);
-      set({
-        activeOverlayId: id,
-        settings: normalizeChatOverlaySettings(target.settings),
-        overlayUrl: url,
-      });
+      if (get().activeOverlayId === id) set({ overlayUrl: url });
     },
 
     createOverlay: async (name: string, templateSettings?: ChatOverlaySettings) => {

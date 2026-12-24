@@ -2246,7 +2246,8 @@ public static class TwitchUsernoticeParser
         tags.TryGetValue("id", out var id);
         if (string.IsNullOrWhiteSpace(id)) id = Guid.NewGuid().ToString("N");
 
-        gift = new TwitchGiftEvent(id, displayName, login, anonymous, count, tier, recipient, total, DateTime.UtcNow.ToString("o"));
+        gift = new TwitchGiftEvent(id, displayName, login, anonymous, count, tier, recipient, total, DateTime.UtcNow.ToString("o"),
+            !anonymous && tags.TryGetValue("user-id", out var gifterId) && !string.IsNullOrWhiteSpace(gifterId) ? gifterId : null);
         return true;
     }
 

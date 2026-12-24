@@ -5,6 +5,7 @@ import {
   Clapperboard,
   Copy,
   ExternalLink,
+  Hourglass,
   Eye,
   EyeOff,
   Image as ImageIcon,
@@ -13,8 +14,10 @@ import {
   Radio,
   RefreshCw,
   Sparkles,
+  TriangleAlert,
 } from 'lucide-react';
 import { t } from '../../../i18n/translations';
+import type { ObsWebsocketStatus } from '../../../rpc/contracts';
 import { useSequenceStore } from '../../../store/sequenceStore';
 import { useSettingsStore } from '../../../store/settingsStore';
 import { Button } from '../../ui/Button';
@@ -32,6 +35,7 @@ export function ObsSettings() {
   const connectObs = useSequenceStore((s) => s.connectObs);
   const disconnectObs = useSequenceStore((s) => s.disconnectObs);
   const autoDetectObs = useSequenceStore((s) => s.autoDetectObs);
+  const setObsAutoConnect = useSequenceStore((s) => s.setObsAutoConnect);
 
   const [host, setHost] = useState('127.0.0.1');
   const [port, setPort] = useState('4455');
@@ -44,18 +48,48 @@ export function ObsSettings() {
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
   const [copiedEndpoint, setCopiedEndpoint] = useState<string | null>(null);
 
+  // While not connected, keep the reason shown here current
   useEffect(() => {
     void fetchObsStatus();
-  }, [fetchObsStatus]);
+    if (obsConnected) return;
+    const timer = setInterval(() => void fetchObsStatus(), 3000);
+    return () => clearInterval(timer);
+  }, [fetchObsStatus, obsConnected]);
 
+  // Each field follows its saved value only when that value changes, so a status update never replaces what is being typed
+  const saved = { host: obsStatus?.host, port: obsStatus?.port, password: obsStatus?.password, autoConnect: obsStatus?.autoConnect };
   useEffect(() => {
-    if (obsStatus) {
-      if (obsStatus.host) setHost(obsStatus.host);
-      if (obsStatus.port) setPort(String(obsStatus.port));
-      if (obsStatus.password !== undefined) setPassword(obsStatus.password);
-      if (obsStatus.autoConnect !== undefined) setAutoConnect(obsStatus.autoConnect);
-    }
-  }, [obsStatus]);
+    if (saved.host) setHost(saved.host);
+    if (saved.port) setPort(String(saved.port));
+    if (saved.password !== undefined) setPassword(saved.password);
+  }, [saved.host, saved.port, saved.password]);
+  useEffect(() => {
+    if (saved.autoConnect !== undefined) setAutoConnect(saved.autoConnect);
+  }, [saved.autoConnect]);
+
+  const waiting = !obsConnected && Boolean(obsStatus?.waiting);
+  const reasonOf = (failure: ObsWebsocketStatus['failure']) =>
+    failure === 'wrong_password'
+      ? t(lang, 'settings.obsWrongPassword')
+      : failure === 'server_disabled'
+        ? t(lang, 'settings.obsServerOff')
+        : null;
+  // Needs the streamer; a closed OBS does not
+  const problem = obsConnected ? null : reasonOf(obsStatus?.failure);
+  const connectFailed = () => ({
+    type: 'error' as const,
+    message: reasonOf(useSequenceStore.getState().obsStatus?.failure) ?? t(lang, 'settings.obsUnreachable'),
+  });
+
+  // An old "failed" line must not stay on screen once OBS connects by itself
+  useEffect(() => {
+    if (obsConnected) setFeedback((f) => (f?.type === 'error' ? null : f));
+  }, [obsConnected]);
+
+  const handleAutoConnect = (enabled: boolean) => {
+    setAutoConnect(enabled);
+    void setObsAutoConnect(enabled);
+  };
 
   const handleConnect = async () => {
     setIsConnecting(true);
@@ -65,6 +99,7 @@ export function ObsSettings() {
         host: host.trim() || '127.0.0.1',
         port: parseInt(port.trim(), 10) || 4455,
         password,
+        autoConnect,
       });
 
       if (res.ok) {
@@ -73,10 +108,7 @@ export function ObsSettings() {
           message: lang === 'ar' ? 'تم الاتصال بـ OBS Studio بنجاح!' : 'Successfully connected to OBS Studio!',
         });
       } else {
-        setFeedback({
-          type: 'error',
-          message: res.error || (lang === 'ar' ? 'فشل الاتصال بـ OBS. تحقق من المنفذ وكلمة المرور.' : 'Failed to connect to OBS. Verify port and password.'),
-        });
+        setFeedback(connectFailed());
       }
     } finally {
       setIsConnecting(false);
@@ -105,15 +137,20 @@ export function ObsSettings() {
         // Automatically trigger connect if not already connected
         if (!obsConnected) {
           setIsConnecting(true);
-          await connectObs({
+          const res = await connectObs({
             host: detected.host,
             port: detected.port,
             password: detected.password || '',
+            autoConnect,
           });
-          setFeedback({
-            type: 'success',
-            message: lang === 'ar' ? 'تم اكتشاف الإعدادات والاتصال بـ OBS بنجاح!' : 'Auto-detected settings and connected to OBS successfully!',
-          });
+          setFeedback(
+            res.ok
+              ? {
+                  type: 'success',
+                  message: lang === 'ar' ? 'تم اكتشاف الإعدادات والاتصال بـ OBS بنجاح!' : 'Auto-detected settings and connected to OBS successfully!',
+                }
+              : connectFailed(),
+          );
         }
       } else {
         setFeedback({
@@ -142,7 +179,7 @@ export function ObsSettings() {
         title={
           <div className="flex items-center gap-2">
             <Radio size={16} className={obsConnected ? 'text-emerald-400' : 'text-zinc-500'} />
-            <span>{t(lang, 'settings.obsTitle')}</span>
+            <span dir="auto">{t(lang, 'settings.obsTitle')}</span>
           </div>
         }
         action={
@@ -151,19 +188,33 @@ export function ObsSettings() {
               className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 font-mono text-[11px] font-medium ${
                 obsConnected
                   ? 'border border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
+                  : waiting
+                  ? 'border border-amber-500/30 bg-amber-500/10 text-amber-200'
                   : 'border border-zinc-700 bg-zinc-800/80 text-zinc-400'
               }`}
             >
-              <span className={`size-1.5 rounded-full ${obsConnected ? 'bg-emerald-400 animate-pulse' : 'bg-zinc-500'}`} />
-              {obsConnected ? t(lang, 'settings.obsConnected') : t(lang, 'settings.obsDisconnected')}
+              <span className={`size-1.5 rounded-full ${obsConnected ? 'bg-emerald-400 animate-pulse' : waiting ? 'bg-amber-300' : 'bg-zinc-500'}`} />
+              <span dir="auto">{t(lang, obsConnected ? 'settings.obsConnected' : waiting ? 'settings.obsWaiting' : 'settings.obsDisconnected')}</span>
             </span>
           </div>
         }
       >
         <div className="flex flex-col gap-4">
-          <p className="font-sans text-[12px] leading-relaxed text-zinc-400">
+          <p dir="auto" className="font-sans text-[12px] leading-relaxed text-zinc-400">
             {t(lang, 'settings.obsDesc')}
           </p>
+
+          {!feedback && (problem || waiting) && (
+            <div
+              role="status"
+              className={`flex items-start gap-2 rounded-md border p-3 font-sans text-[12px] ${
+                problem ? 'border-red-500/30 bg-red-500/10 text-red-200' : 'border-amber-500/25 bg-amber-500/[0.08] text-amber-100'
+              }`}
+            >
+              {problem ? <TriangleAlert size={14} className="mt-0.5 shrink-0 text-red-400" /> : <Hourglass size={14} className="mt-0.5 shrink-0 text-amber-300" />}
+              <span dir="auto">{problem ?? t(lang, 'settings.obsWaitingHint')}</span>
+            </div>
+          )}
 
           {feedback && (
             <div
@@ -173,14 +224,14 @@ export function ObsSettings() {
                   : 'border-red-500/30 bg-red-500/10 text-red-200'
               }`}
             >
-              <Check size={14} className={`mt-0.5 shrink-0 ${feedback.type === 'success' ? 'text-emerald-400' : 'text-red-400'}`} />
-              <span>{feedback.message}</span>
+              {feedback.type === 'success' ? <Check size={14} className="mt-0.5 shrink-0 text-emerald-400" /> : <TriangleAlert size={14} className="mt-0.5 shrink-0 text-red-400" />}
+              <span dir="auto">{feedback.message}</span>
             </div>
           )}
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 pt-1">
             <div className="flex flex-col gap-1.5">
-              <label className="font-sans text-[12px] font-medium text-zinc-300">
+              <label dir="auto" className="font-sans text-[12px] font-medium text-zinc-300">
                 {t(lang, 'settings.obsHost')}
               </label>
               <Input
@@ -193,7 +244,7 @@ export function ObsSettings() {
             </div>
 
             <div className="flex flex-col gap-1.5">
-              <label className="font-sans text-[12px] font-medium text-zinc-300">
+              <label dir="auto" className="font-sans text-[12px] font-medium text-zinc-300">
                 {t(lang, 'settings.obsPort')}
               </label>
               <Input
@@ -209,7 +260,7 @@ export function ObsSettings() {
 
           <div className="flex flex-col gap-1.5">
             <div className="flex items-center justify-between">
-              <label className="font-sans text-[12px] font-medium text-zinc-300">
+              <label dir="auto" className="font-sans text-[12px] font-medium text-zinc-300">
                 {t(lang, 'settings.obsPassword')}
               </label>
               <button
@@ -231,16 +282,16 @@ export function ObsSettings() {
             />
           </div>
 
-          <div className="flex items-center justify-between border-t border-[#384048] pt-3">
-            <div className="flex flex-col">
-              <span className="font-sans text-[12px] font-medium text-zinc-200">
+          <div className="flex items-center justify-between gap-4 border-t border-[#384048] pt-3">
+            <div className="flex flex-col gap-0.5">
+              <span dir="auto" className="text-start font-sans text-[12px] font-medium text-zinc-200">
                 {t(lang, 'settings.obsAutoConnect')}
               </span>
-              <span className="font-sans text-[10.5px] text-zinc-500">
-                {lang === 'ar' ? 'توصيل OBS تلقائياً عند فتح Streamer Hub' : 'Connect to OBS automatically on app launch'}
+              <span dir="auto" className="text-start font-sans text-[11px] text-zinc-400">
+                {t(lang, 'settings.obsAutoConnectHint')}
               </span>
             </div>
-            <Switch checked={autoConnect} onChange={setAutoConnect} label={t(lang, 'settings.obsAutoConnect')} />
+            <Switch checked={autoConnect} onChange={handleAutoConnect} label={t(lang, 'settings.obsAutoConnect')} />
           </div>
 
           {/* Action Buttons */}
@@ -255,7 +306,7 @@ export function ObsSettings() {
               title={t(lang, 'settings.obsAutoDetectHint')}
             >
               <Sparkles size={13} className={isDetecting ? 'animate-spin' : ''} />
-              <span>{isDetecting ? (lang === 'ar' ? 'جارٍ الفحص…' : 'Detecting…') : t(lang, 'settings.obsAutoDetect')}</span>
+              <span dir="auto">{isDetecting ? (lang === 'ar' ? 'جارٍ الفحص…' : 'Detecting…') : t(lang, 'settings.obsAutoDetect')}</span>
             </Button>
 
             <div className="flex items-center gap-2">
@@ -278,7 +329,7 @@ export function ObsSettings() {
                   className="gap-1.5 bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-[11.5px]"
                 >
                   {isConnecting && <RefreshCw size={12} className="animate-spin" />}
-                  <span>{isConnecting ? t(lang, 'settings.obsConnecting') : t(lang, 'settings.obsConnect')}</span>
+                  <span dir="auto">{isConnecting ? t(lang, 'settings.obsConnecting') : t(lang, 'settings.obsConnect')}</span>
                 </Button>
               )}
             </div>
@@ -291,12 +342,12 @@ export function ObsSettings() {
         title={
           <div className="flex items-center gap-2">
             <Layers size={16} className="text-purple-400" />
-            <span>{t(lang, 'settings.obsEndpointsTitle')}</span>
+            <span dir="auto">{t(lang, 'settings.obsEndpointsTitle')}</span>
           </div>
         }
       >
         <div className="flex flex-col gap-3">
-          <p className="font-sans text-[12px] text-zinc-400">
+          <p dir="auto" className="font-sans text-[12px] text-zinc-400">
             {t(lang, 'settings.obsEndpointsDesc')}
           </p>
 
@@ -368,7 +419,7 @@ export function ObsSettings() {
                     </span>
                   </div>
 
-                  <p className="font-sans text-[11px] text-zinc-400">
+                  <p dir="auto" className="font-sans text-[11px] text-zinc-400">
                     {endpoint.hint}
                   </p>
 
